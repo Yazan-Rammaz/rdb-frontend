@@ -12,8 +12,8 @@ export const appConfig = {
     idleTimeoutMs: 180_000,
 
     /** Backend base URL */
-    baseUrl: 'https://rdb-develop.ramaaz.dev',
-    wsBaseUrl: 'https://rdb-develop.ramaaz.dev',
+    baseUrl: 'https://rdb-developv3.ramaaz.dev',
+    wsBaseUrl: 'https://rdb-developv3.ramaaz.dev',
 
     /** Default locale */
     locale: 'en-gb',
