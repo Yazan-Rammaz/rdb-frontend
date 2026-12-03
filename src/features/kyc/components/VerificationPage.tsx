@@ -11,6 +11,8 @@ import type { FaceCapture } from '@/features/kyc/services/faceCapture';
 import type { LivenessResult } from '@/features/kyc/types/verification';
 import { KycVerificationStatus } from '@/core/types/auth';
 import { Page } from '@/scaling';
+import { ensureLandmarker } from '@/features/kyc/hooks/useFaceLandmarker';
+import { prewarmScanner } from '@/features/kyc/services/scannerPool';
 import IntroScreen from './screens/IntroScreen';
 import IDCaptureScreen from './screens/IDCaptureScreen';
 import IDSummaryScreen from './screens/IDSummaryScreen';
@@ -51,6 +53,18 @@ export default function VerificationPage() {
         setLivenessResult,
     } = useVerification();
     const router = useRouter();
+
+    // ── Warm the models the moment the flow opens (2026-12-03) ──────────────
+    // The ID scanner's worker loads OpenCV in the background (off the main
+    // thread — no stall), so the ID screen detects as soon as it opens; and the
+    // face model is created now, from the cache KycPreload filled, so the mesh
+    // is ready on the face screen. Only its first RUN (the 3–5 s GPU compile)
+    // stays on the face screen, behind its splash. The order of the screens is
+    // untouched.
+    useEffect(() => {
+        prewarmScanner();
+        void ensureLandmarker(60_000);
+    }, []);
 
     // ── Mount: already verified? open a KYC session ─────────────────────────
     // Same as rdb's previous page. A VERIFIED or PENDING record has nothing to

@@ -27,6 +27,12 @@ const FILES = [
     '/vendor/mediapipe/vision_wasm_internal.wasm',
     '/vendor/mediapipe/face_landmarker.task',
     ...(CAPTURE_PORTRAIT.enabled ? ['/vendor/mediapipe/selfie_segmenter.tflite'] : []),
+    // The ID scanner's OpenCV (~11MB) — see scannerPool.
+    '/vendor/opencv.js',
+    // The liveness check's face detector.
+    '/vendor/tfjs-wasm/tfjs-backend-wasm-simd.wasm',
+    '/vendor/blazeface/model.json',
+    '/vendor/blazeface/group1-shard1of1.bin',
 ];
 
 let started = false;
