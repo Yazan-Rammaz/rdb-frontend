@@ -1,0 +1,9 @@
+# Cloudflare static-asset headers (Workers assets read this file; it is not served).
+#
+# The face model's runtime and weights (~16MB), preloaded on every page by
+# KycPreload. Cached in the browser for a day and served from that cache for a
+# week while it re-checks in the background, so the face check never waits on
+# the download. Not `immutable`: the names carry no version, and a MediaPipe
+# upgrade must reach people within a day.
+/vendor/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
