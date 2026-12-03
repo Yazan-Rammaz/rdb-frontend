@@ -135,7 +135,7 @@ export const idConfig = {
          * Raise it to accept sloppier framing, lower it to demand tighter
          * centring. Above ~0.35 it stops meaningfully filtering.
          */
-        maxCenterOffset: 0.22,
+        maxCenterOffset: 0.3,
     },
 
     // ── Moiré / photo-of-screen detection ────────────────────────────────────
@@ -358,7 +358,7 @@ export const idConfig = {
         /** How often [ms] the polling loop checks for a new valid frame. */
         pollIntervalMs: 500,
         /** Pause [ms] after "Document detected" before firing the AWS call. */
-        captureDelayMs: 600,
+        captureDelayMs: 900,
         /** Debounce [ms] for failure-reason messages (fast — user needs to act). */
         statusDebounceFastMs: 1200,
         /** Debounce [ms] for pass/transition messages (slower — avoids flicker). */

@@ -11,10 +11,11 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from '@/features/kyc/ui/Icon';
-import { HandoffQrCard } from './HandoffQrCard';
+import { HandoffQr } from './HandoffQr';
 import { useTranslations } from '@/features/kyc/i18n';
 import { FormError } from '@/features/kyc/ui/FormError';
 import {
+    LINK_FAILED,
     type IdMirror,
     type PhoneStage,
     useCameraHandoff,
@@ -173,7 +174,8 @@ export function CameraHandoffPanel({
     // element (after the splash), and a frame resolved only on mount kept the
     // detached one — the QR was portalled into a node nobody could see, and
     // the laptop showed a black frame with nothing to scan.
-    useEffect(() => {
+    // A layout effect, so the overlay is in the frame before the first paint.
+    useLayoutEffect(() => {
         if (frameRef.current !== frameEl) setFrameEl(frameRef.current);
     });
     const [trouble, setTrouble] = useState<CameraTrouble | null>(null);
@@ -241,6 +243,16 @@ export function CameraHandoffPanel({
      * making it the most brittle thing in the hand-off. It fails SILENTLY: no
      * node, no hints, and the video still works.
      */
+    /*
+     * The last match value sent to the phone. Cleared whenever the check restarts,
+     * so a FULL meter from the last attempt cannot carry into the next one before
+     * AWS's bar is back.
+     */
+    const progressRef = useRef<number | null | undefined>(undefined);
+    useEffect(() => {
+        if (stage === 'live') progressRef.current = undefined;
+    }, [stage]);
+
     useEffect(() => {
         if (phase !== 'live' || !frameEl) return;
 
@@ -263,13 +275,19 @@ export function CameraHandoffPanel({
             // AWS's oval-match bar, so the phone fills the same one.
             const bar = frameEl.querySelector('.amplify-liveness-match-indicator__bar');
             const now = bar ? Number(bar.getAttribute('aria-valuenow')) : NaN;
-            const value = Number.isFinite(now) ? Math.min(1, Math.max(0, now / 100)) : null;
-            if (value !== lastProgress) {
-                lastProgress = value;
+            // The bar disappears the moment AWS locks the match, possibly short of
+            // 100: once it has been showing, its going means MATCHED, so the phone's
+            // meter fills all the way rather than fading out part-filled.
+            const value = Number.isFinite(now)
+                ? Math.min(1, Math.max(0, now / 100))
+                : !bar && typeof progressRef.current === 'number' && progressRef.current > 0
+                  ? 1
+                  : null;
+            if (value !== progressRef.current) {
+                progressRef.current = value;
                 sendProgress(value);
             }
         };
-        let lastProgress: number | null | undefined;
 
         push();
         const observer = new MutationObserver(push);
@@ -308,14 +326,15 @@ export function CameraHandoffPanel({
             idTimerRef.current = null;
             const json = latestIdRef.current;
             if (!json || json === lastIdRef.current) return;
-            lastIdRef.current = json;
             idSentAtRef.current = performance.now();
             const msg = JSON.parse(json) as IdMirror;
             // Corners arrive in the video's pixels: as fractions of it, the phone can
             // place them on its own frame (the same stream, a different screen).
             const v = frameEl?.querySelector('video');
             msg.corners = msg.corners && v?.videoWidth ? msg.corners.map(([x, y]) => [x / v.videoWidth, y / v.videoHeight]) : null;
-            sendId(msg);
+            // Not sent (the channel backed up)? Tried again on the next beat.
+            if (sendId(msg)) lastIdRef.current = json;
+            else idTimerRef.current = window.setTimeout(flush, ID_SEND_MS);
         };
         const wait = ID_SEND_MS - (performance.now() - idSentAtRef.current);
         if (wait <= 0) flush();
@@ -336,13 +355,15 @@ export function CameraHandoffPanel({
         }
         const img = new Image();
         img.onload = () => {
-            const scale = Math.min(1, 480 / img.width);
+            // 360px, quality 0.6: one small message (~15KB), not a long one that
+            // the unreliable channel drops whole if any piece of it is lost.
+            const scale = Math.min(1, 360 / img.width);
             const c = document.createElement('canvas');
             c.width = Math.round(img.width * scale);
             c.height = Math.round(img.height * scale);
             c.getContext('2d')?.drawImage(img, 0, 0, c.width, c.height);
             try {
-                sendIdPreview(c.toDataURL('image/jpeg', 0.7));
+                sendIdPreview(c.toDataURL('image/jpeg', 0.6));
             } catch {
                 /* the phone keeps its live picture */
             }
@@ -367,11 +388,20 @@ export function CameraHandoffPanel({
         if (phase === 'idle') announced.current = false;
     }, [phase, onLive]);
 
+    /*
+     * Making a code, as the screen sees it (2026-12-01). On a computer the idle
+     * moment before `start()` runs is part of the same wait, so it shows the same
+     * thing — the blurred QR — rather than a black frame for a beat.
+     */
+    const generating = phase === 'preparing' || (!handheld && armed && phase === 'idle');
+
     // Report upward. Its own effect, so a caller re-rendering cannot resend a
-    // phase that did not change.
-    useEffect(() => {
-        onPhaseChange?.(phase);
-    }, [phase, onPhaseChange]);
+    // phase that did not change. A layout effect, so the frame's standby cover
+    // (black, with rings) is gone before the first paint, not one frame after.
+    const reported: HandoffPhase = generating ? 'preparing' : phase;
+    useLayoutEffect(() => {
+        onPhaseChange?.(reported);
+    }, [reported, onPhaseChange]);
 
     // ── Not offered on a phone or tablet ────────────────────────────────────
     //
@@ -433,39 +463,38 @@ export function CameraHandoffPanel({
     // is null and the frame shows the phone's camera, drawn by the capture
     // screen exactly as it draws a local one.
     const overlayNeeded =
-        phase === 'preparing' ||
+        generating ||
         phase === 'waiting' ||
         phase === 'connecting' ||
         phase === 'failed';
 
+    // z-50: above the frame's own standby cover (`.verdict-layer`, z-40), so
+    // nothing of the black-and-rings start can show through while a code is made.
     const overlay =
         overlayNeeded && frameEl
             ? createPortal(
                   <div
-                      className="absolute inset-0 z-30 flex flex-col items-center justify-center rad-30 border border-[#5D5C5D]/40 bg-white p-24"
+                      className="absolute inset-0 z-50 flex flex-col items-center justify-center rad-30 border border-[#5D5C5D]/40 bg-white p-24"
                   >
-                      {phase === 'preparing' && (
-                          <p className="fz-12 leading-none font-medium text-[#707070]">
-                              {t('handoffPreparing')}
-                          </p>
-                      )}
-
-                      {phase === 'waiting' && (
-                          // Drawn synchronously from the URL, so no async step can leave the
-                          // PREVIOUS step's code on screen: each step mints a new room, and a
-                          // stale code is a live one for a room already spent.
-                          <HandoffQrCard url={url ?? ''} onNewCode={() => void start(facing)} />
-                      )}
-
-                      {phase === 'connecting' && (
-                          <p className="fz-12 leading-none font-medium text-[#707070]">
-                              {t('handoffConnecting')}
-                          </p>
+                      {/* One element from first frame to scan, so the blur lifts off
+                          the same square and the scan line runs over that same code. */}
+                      {(generating || phase === 'waiting' || phase === 'connecting') && (
+                          <HandoffQr
+                              url={url}
+                              generating={generating}
+                              scanned={phase === 'connecting'}
+                              onNewCode={() => void start(facing)}
+                          />
                       )}
 
                       {phase === 'failed' && (
                           <>
-                              <FormError message={error} className="max-w-300 font-medium" />
+                              {/* Stays until a new code is started — no hideAfterMs. The
+                                  cause is in the console ([handoff] failed). */}
+                              <FormError
+                                  message={error ? t(error === LINK_FAILED ? 'handoffLinkFailed' : 'handoffFailed') : null}
+                                  className="max-w-300 font-medium"
+                              />
                               <button
                                   type="button"
                                   onClick={() => void start(facing)}

@@ -48,11 +48,14 @@ export async function waitForSdp(
     role: SignalRole,
     signal: AbortSignal,
     intervalMs = 700,
+    /** Once, when the relay says the phone has opened the code (202) but not answered yet. */
+    onSeen?: () => void,
 ): Promise<string> {
     // A poll runs every 0.7s for up to two minutes, through our proxy to the
     // Worker — one dropped request out of ~170 must not end the hand-off. A
     // gateway error or a network blip is retried; only a run of them fails.
     let transient = 0;
+    let seen = false;
     for (;;) {
         if (signal.aborted) throw new DOMException('aborted', 'AbortError');
 
@@ -67,12 +70,21 @@ export async function waitForSdp(
         }
 
         if (res.status === 200) return res.text();
-        if (res.status === 410) throw new Error('That code expired. Generate a new one.');
+        if (res.status === 410) {
+            // Named, so the computer can replace the code silently (useCameraHandoff).
+            const expired = new Error('That code expired. Generate a new one.');
+            expired.name = 'RoomExpired';
+            throw expired;
+        }
         if (res.status >= 500 && ++transient <= 8) {
             await new Promise((r) => setTimeout(r, intervalMs));
             continue;
         }
-        if (res.status !== 204) throw new Error(`Hand-off failed (${res.status})`);
+        if (res.status === 202 && !seen) {
+            seen = true;
+            onSeen?.();
+        }
+        if (res.status !== 204 && res.status !== 202) throw new Error(`Hand-off failed (${res.status})`);
         transient = 0;
 
         await new Promise((r) => setTimeout(r, intervalMs));
@@ -132,6 +144,26 @@ export const ICE_SERVERS: RTCIceServer[] = [
     { urls: 'stun:stun.cloudflare.com:3478' },
     { urls: 'stun:stun.l.google.com:19302' },
 ];
+
+/**
+ * The ICE servers for one hand-off: STUN, plus Cloudflare TURN when the KYC
+ * Worker has a key (2026-12-03) — the relay for routers where the phone and the
+ * computer cannot reach each other directly. Falls back to STUN alone, quickly,
+ * if the Worker cannot be asked.
+ */
+export async function fetchIceServers(timeoutMs = 3000): Promise<RTCIceServer[]> {
+    try {
+        const res = await fetch('/api/kyc/signal/ice', {
+            cache: 'no-store',
+            signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (!res.ok) return ICE_SERVERS;
+        const data = (await res.json()) as { iceServers?: RTCIceServer[] };
+        return data.iceServers?.length ? data.iceServers : ICE_SERVERS;
+    } catch {
+        return ICE_SERVERS;
+    }
+}
 
 /** A room id: 128 bits of randomness, URL-safe, and the only capability. */
 export function newRoomId(): string {

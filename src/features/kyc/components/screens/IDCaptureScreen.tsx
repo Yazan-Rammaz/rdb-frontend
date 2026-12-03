@@ -22,14 +22,23 @@ import ExitConfirmDialog from '../ExitConfirmDialog';
 import { FlexSpace } from '@/features/kyc/ui/FlexSpace';
 import { Icon } from '@/features/kyc/ui/Icon';
 import { CameraHandoffPanel } from '@/features/kyc/handoff/CameraHandoffPanel';
+import { DocFocus } from '@/features/kyc/components/DocFocus';
+import { uprightCard } from '@/features/kyc/services/uprightCard';
+import { ScanOverlay } from '@/features/kyc/handoff/HandoffQr';
+import { byQuadrant, useDocumentConfidence, useSteadyQuad } from '@/features/kyc/hooks/useDocumentConfidence';
+import type { ScannerCorners } from '@/features/kyc/hooks/useDocumentScanner';
 import { relayPreview } from '@/features/kyc/handoff/cameraShim';
 import { idConfig, kycConfig } from '@/features/kyc/config/kycConfig';
 import { FaceProgressBar } from '../FaceProgressBar';
 
-/** How long the card must be held on target before the shot is taken. */
-const HOLD_MS = 700;
+/** Held this long, locked on and still, and it is taken (2026-12-02: two seconds). */
+const HOLD_MS = 2000;
+/** After a capture: how long the brackets take back to the frame's corners before they may close in again. */
+const RELEASE_BACK_MS = 1200;
 /** A lapse shorter than this (tremor, one missed detection) does not restart the hold. */
-const HOLD_GRACE_MS = 350;
+const HOLD_GRACE_MS = 800;
+/** How long "locked on" survives a missed or borderline frame before the brackets let go. */
+const LOCK_RELEASE_MS = 1000;
 
 /** `on`, but staying true until it has been false for `graceMs`. */
 function useLatched(on: boolean, graceMs: number): boolean {
@@ -128,6 +137,20 @@ const areImagesTooSimilar = async (base1: string, base2: string): Promise<boolea
 // the user is likely still showing the FRONT side.
 const BACK_SIDE_FACE_BLOCK_MIN_AREA_RATIO = 0.08;
 
+/**
+ * The corners' move onto the card and back (2026-12-01) — the soft focus round the
+ * card (DocFocus) moves and fades on the same curve, for the same time, so the
+ * two read as one motion.
+ */
+/** How far inside the frame every corner of the ID must be before the capture (share of the frame). */
+const CORNER_MARGIN = 0.015;
+
+/** How far a corner must move (share of the frame) before the brackets and blur follow it. */
+const STEADY_SHARE = 0.025;
+
+const BRACKET_TRANSITION =
+    'top 1s cubic-bezier(0.22, 1, 0.36, 1), left 1s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.6s ease';
+
 export default function IDCaptureScreen() {
     const t = useTranslations('auth');
     const { goTo, setIdDocument, markCompleted } = useVerification();
@@ -169,8 +192,9 @@ export default function IDCaptureScreen() {
     const [captureHint, setCaptureHint] = useState<string | null>(null);
     const [showExitDialog, setShowExitDialog] = useState(false);
     const [isPassport, setIsPassport] = useState(false);
+    /** The phone's picture over a hand-off — what the soft focus copies (DocFocus). */
+    const rawVideoRef = useRef<HTMLVideoElement | null>(null);
     const [isVerifying, setIsVerifying] = useState(false);
-    const [showFlash, setShowFlash] = useState(false);
     const [debugPreview, setDebugPreview] = useState<string | null>(null);
 
     const {
@@ -206,6 +230,12 @@ export default function IDCaptureScreen() {
       temporal dead zone — a crash, not a warning.
     */
     const isCardDetected = !!docCorners;
+    /*
+     * Sure it is THE document, not just a rectangle (2026-12-01): its shape, held
+     * for a moment. The brackets, the soft focus round the card and the capture
+     * all wait on this — see useDocumentConfidence.
+     */
+    const docConfident = useDocumentConfidence(docCorners, scannerOverlay?.width, scannerOverlay?.height);
     const cardFillRatio =
         docCorners && scannerOverlay
             ? getQuadArea(docCorners) / (scannerOverlay.width * scannerOverlay.height)
@@ -258,16 +288,45 @@ export default function IDCaptureScreen() {
 
       Stability is deliberately NOT part of it. The brackets should land the
       moment the card is recognised — that is the feedback that tells the user
-      to hold still — and the one-second hold is measured after they land.
+      to hold still — and the two-second hold is measured after they land.
     */
-    const isLockedOn = isCardDetected && isCardCloseEnough && isCardCentered;
+    /*
+     * All four corners well inside the picture — not at, or past, its edge
+     * (2026-12-01). A card with a corner cut off by the frame was still captured;
+     * now the capture (and its hold-still count) waits until every corner has
+     * CORNER_MARGIN of the frame between it and the edge.
+     */
+    const cornersWellInside =
+        !!docCorners &&
+        !!scannerOverlay &&
+        [docCorners.topLeft, docCorners.topRight, docCorners.bottomRight, docCorners.bottomLeft].every(
+            (p) =>
+                p.x >= scannerOverlay.width * CORNER_MARGIN &&
+                p.y >= scannerOverlay.height * CORNER_MARGIN &&
+                p.x <= scannerOverlay.width * (1 - CORNER_MARGIN) &&
+                p.y <= scannerOverlay.height * (1 - CORNER_MARGIN),
+        );
+    const isLockedOn = isCardDetected && docConfident && cornersWellInside && isCardCloseEnough && isCardCentered;
     // The countdown below reads these through a short grace: one frame of
     // tremor (or a missed detection) no longer starts the hold from zero.
-    const holdingSteady = useLatched(isLockedOn && isStable, HOLD_GRACE_MS);
-    const isLockedOnRef = useRef(isLockedOn);
+    /*
+     * ONE "locked on" for everything the person sees and for the capture
+     * (2026-12-02). The brackets used to close on a looser test (a document, all
+     * corners in) than the capture's (also centred, close, well inside) — so they
+     * landed on the card and then nothing happened, for no reason anyone could
+     * see. And with every test read fresh each frame, a card on the edge of a
+     * threshold flipped in and out: the brackets jumped on and off the card.
+     *
+     * Now the brackets close when the CAPTURE is ready, and hold on through a
+     * brief miss (LOCK_RELEASE_MS) instead of letting go — so closing in means
+     * "this is it", and holding still for HOLD_MS takes it.
+     */
+    const locked = useLatched(isLockedOn, LOCK_RELEASE_MS);
+    const holdingSteady = useLatched(locked && isStable, HOLD_GRACE_MS);
+    const isLockedOnRef = useRef(locked);
     useEffect(() => {
-        isLockedOnRef.current = isLockedOn;
-    }, [isLockedOn]);
+        isLockedOnRef.current = locked;
+    }, [locked]);
 
     /** Maps backend rejection codes/reasons to user-facing guidance. */
     function codeToHint(
@@ -313,11 +372,31 @@ export default function IDCaptureScreen() {
     const kycServiceRef = useRef(createKycService());
     const sessionHintRef = useRef(`session_${Date.now()}`);
     const viewfinderRef = React.useRef<HTMLDivElement>(null);
+    /*
+     * The ID's place on screen at the moment of capture (2026-12-02): the captured
+     * card starts there — its size, its tilt — and scales up, levelling out, to sit
+     * flat and centred in the frame. Read through a ref: the capture callback runs
+     * once, the corners change every frame.
+     */
+    const quadRef = useRef<{ corners: ScannerCorners | null; width: number; height: number }>({
+        corners: null,
+        width: 1,
+        height: 1,
+    });
+    const [cardFrom, setCardFrom] = useState({ x: 0, y: 0, scale: 0.94, rotate: 0 });
     const frontImageRef = useRef<string | null>(null);
     const frontPartialRef = useRef<Partial<IDDocument> | null>(null);
     const idFaceImageRef = useRef<string | undefined>(undefined);
     // 3.5 seconds lock when switching to back side
     const flipLockoutRef = useRef(false);
+    /*
+     * From the capture until the brackets are back at the frame's corners
+     * (2026-12-02). Whatever the result — taken, refused, failed — they let go of
+     * the card and the blur clears; only then may they close in again. Without it
+     * a card still in front of the camera kept them, and the blur, where the
+     * capture left them.
+     */
+    const [releasing, setReleasing] = useState(false);
     const [flipLockout, setFlipLockout] = useState(false);
     const isArmedRef = useRef(true);
     /*
@@ -336,7 +415,8 @@ export default function IDCaptureScreen() {
     const { checkResult, stableDuration, readyToCapture } = useFrameValidation(
         videoRef,
         validationActive,
-        { stabilityMs: 1000 },
+        // The hold bar fills over the same time the capture waits (HOLD_MS).
+        { stabilityMs: HOLD_MS },
     );
 
     // ── Face-on-front passive hint ────────────────────────────────────────────
@@ -608,6 +688,7 @@ export default function IDCaptureScreen() {
                       } as Partial<IDDocument>);
                 frontPartialRef.current = partial;
                 setFrontImageData(frontImg);
+                setDebugPreview(null);
                 setFrontPartial(partial);
                 setActiveSide('back');
                 setPollState('aligning');
@@ -628,6 +709,7 @@ export default function IDCaptureScreen() {
 
                 const passportImg = result.croppedImageData || submittedImage;
                 setFrontImageData(passportImg);
+                setDebugPreview(null);
                 setIsPassport(true);
                 const srcData = result.extractedData ?? result.extracted ?? {};
                 const fullDoc: IDDocument = {
@@ -656,7 +738,7 @@ export default function IDCaptureScreen() {
             }
 
             const backExtracted = result.extracted ?? result.extractedData ?? {};
-            const { verified, reason } = verifyBackMatchesFront(
+            const { verified } = verifyBackMatchesFront(
                 frontPartialRef.current ?? {},
                 backExtracted,
                 backExtracted.rawText ?? '',
@@ -666,13 +748,13 @@ export default function IDCaptureScreen() {
                 setStatusText(t('idStatusAlign'));
                 // Translated, whichever check refused it; the verifier's own (English)
                 // reason goes to the console only.
-                console.log('[IDCapture] back refused:', reason);
                 setCaptureHint(t('idHintBackDifferent'));
                 return;
             }
 
             const backImg = result.croppedImageData || submittedImage;
             setBackImageData(backImg);
+            setDebugPreview(null);
             const front = frontPartialRef.current;
             const fullDoc: IDDocument = {
                 frontImageData: frontImageRef.current ?? front?.frontImageData ?? '',
@@ -720,6 +802,7 @@ export default function IDCaptureScreen() {
         if (activeSide === 'back' && blockBackCaptureRef.current) return;
 
         setIsVerifying(true);
+        setReleasing(true);
         setPollState('capturing');
         setStatusText(t('idStatusDetected'));
 
@@ -743,6 +826,10 @@ export default function IDCaptureScreen() {
             if (!croppedBase64Card) {
                 throw new Error('Could not capture the document. Please try again.');
             }
+            // The right way up — a card held sideways was captured sideways or upside
+            // down (uprightCard, 2026-12-01). A face is expected on the front and on a
+            // passport; that is what tells which way is up.
+            croppedBase64Card = await uprightCard(croppedBase64Card, activeSide === 'front' || isPassport);
 
             if (activeSide === 'front') {
                 frontImageRef.current = croppedBase64Card;
@@ -768,17 +855,34 @@ export default function IDCaptureScreen() {
                 }
             }
 
+            // The captured card starts where the ID was on screen (see quadRef).
+            {
+                const q = quadRef.current;
+                const box = viewfinderRef.current?.getBoundingClientRect();
+                if (q.corners && box?.width) {
+                    const pts = [q.corners.topLeft, q.corners.topRight, q.corners.bottomRight, q.corners.bottomLeft].map(
+                        (p) => ({ x: (shouldMirror ? 1 - p.x / q.width : p.x / q.width) * box.width, y: (p.y / q.height) * box.height }),
+                    );
+                    const xs = pts.map((p) => p.x);
+                    const ys = pts.map((p) => p.y);
+                    const cardW = Math.max(...xs) - Math.min(...xs);
+                    const finalW = Math.min(box.width * (11 / 12), 448);
+                    const dx = q.corners.topRight.x - q.corners.topLeft.x;
+                    const dy = q.corners.topRight.y - q.corners.topLeft.y;
+                    const tilt = (Math.atan2(dy, dx) * 180) / Math.PI;
+                    setCardFrom({
+                        x: (Math.min(...xs) + Math.max(...xs)) / 2 - box.width / 2,
+                        y: (Math.min(...ys) + Math.max(...ys)) / 2 - box.height / 2,
+                        scale: Math.max(0.3, Math.min(1.2, cardW / finalW)),
+                        rotate: shouldMirror ? -tilt : tilt,
+                    });
+                }
+            }
             setDebugPreview(croppedBase64Card);
-            setShowFlash(true);
-            setTimeout(() => setShowFlash(false), 150);
 
             setPollState('processing');
             setStatusText(t('idStatusProcessing'));
 
-            console.log('🚀 Sending to AWS...', {
-                payloadLength: croppedBase64Card.length,
-                side: activeSide,
-            });
             const result = await kycServiceRef.current.analyzeId(
                 croppedBase64Card,
                 activeSide,
@@ -788,7 +892,10 @@ export default function IDCaptureScreen() {
             );
             // Status and code only: the result carries the name, numbers,
             // birthday and the ID images, and the console is not private.
-            console.log('✅ AWS Response Received:', { status: result.status, code: result.code });
+
+            // The backend's own crop is upright and is what the front/back slots show:
+            // the preview switches to it, so the two always agree (2026-12-01).
+            if (result.croppedImageData) setDebugPreview(result.croppedImageData);
 
             if (result.status !== 'success') {
                 const hint = codeToHint(result.code, result.reason, result.message, result.missingFields);
@@ -829,27 +936,32 @@ export default function IDCaptureScreen() {
     //  blue  (#388CFF)  → AWS Textract call in progress
     //  green (#22C55E)  → ready, capture succeeded, or done
 
+    /*
+     * The brackets' colour tells the capture's story, and nothing else (2026-12-02):
+     *   yellow  at rest, or moving in — not the ID yet;
+     *   orange  locked on: this IS the ID;
+     *   green   the two-second hold, and the capture it ends in.
+     * After a result — taken or refused — they go back out yellow, so the next
+     * side starts clean. (A refusal used to paint them red; the reason is in the
+     * message.)
+     */
     const cornerColor =
-        pollState === 'success' || pollState === 'done'
+        pollState === 'success' || pollState === 'done' || pollState === 'processing' || pollState === 'capturing'
             ? '#22C55E'
-            : pollState === 'processing'
-              ? '#388CFF'
-              : pollState === 'capturing'
+            : pollState === 'aligning' && locked && holdingSteady
+              ? '#22C55E'
+              : pollState === 'aligning' && locked
                 ? '#F59E0B'
-                : pollState === 'aligning' && (captureHint || showFlipHint)
-                  ? '#EF4444' // server rejection or flip hint
-                  : pollState === 'aligning' && checkResult && !checkResult.pass
-                    ? '#EF4444' // local frame check failure
-                    : pollState === 'aligning' && readyToCapture && isLockedOn
-                      ? '#22C55E' // locked onto the card and ready to shoot
-                      : pollState === 'aligning' && isCardDetected && !isCardCentered
-                        ? '#F59E0B' // a rectangle, but not centred — not the ID yet
-                        : pollState === 'aligning' && checkResult?.pass
-                          ? '#F59E0B'
-                          : '#FFD700';
+                : '#FFD700';
 
     const cornerBracketSize = 18;
     const cornerInset = 20;
+    /*
+     * How far OUTSIDE the card each bracket sits (2026-12-01). On the card's own
+     * corner a bracket's arms lay along the card's edges, over the ID; with this
+     * gap they frame it from just outside.
+     */
+    const cornerGap = 8;
     /*
       ── These four brackets are PHYSICAL, and must not mirror in Arabic ────────
       Their positions come from `docCorners`, which are pixels measured on the
@@ -885,7 +997,7 @@ export default function IDCaptureScreen() {
       own corners (the `left-0`/`right-0`/`top-0`/`bottom-0` classes on the
       elements, which is what an empty style object falls back to), or snapped
       onto the card. The snap IS the message — "this is your ID, hold still" —
-      and the capture follows one second later. Nothing in between.
+      and the capture follows two seconds later. Nothing in between.
 
       `docCorners` is still non-null inside every branch below, because
       `isLockedOn` requires `isCardDetected`, which is `!!docCorners`.
@@ -897,47 +1009,75 @@ export default function IDCaptureScreen() {
      * the card was found; centring it is the next step.
      */
     const bracketsOnCard =
+        !releasing &&
+        locked &&
         !!docCorners &&
         !!scannerOverlay &&
         [docCorners.topLeft, docCorners.topRight, docCorners.bottomRight, docCorners.bottomLeft].every(
             (p) => p.x >= 2 && p.y >= 2 && p.x <= scannerOverlay.width - 2 && p.y <= scannerOverlay.height - 2,
         );
-    const topLeftStyle =
-        bracketsOnCard && docCorners
-            ? {
-                  top: `${Math.max(0, docCorners.topLeft.y - cornerInset)}px`,
-                  left: `${Math.max(0, docCorners.topLeft.x - cornerInset)}px`,
-                  right: 'auto',
-                  bottom: 'auto',
-              }
-            : {};
-    const topRightStyle =
-        bracketsOnCard && docCorners
-            ? {
-                  top: `${Math.max(0, docCorners.topRight.y - cornerInset)}px`,
-                  left: `${Math.max(0, docCorners.topRight.x - cornerInset - cornerBracketSize)}px`,
-                  right: 'auto',
-                  bottom: 'auto',
-              }
-            : {};
-    const bottomLeftStyle =
-        bracketsOnCard && docCorners
-            ? {
-                  top: `${Math.max(0, docCorners.bottomLeft.y - cornerInset - cornerBracketSize)}px`,
-                  left: `${Math.max(0, docCorners.bottomLeft.x - cornerInset)}px`,
-                  right: 'auto',
-                  bottom: 'auto',
-              }
-            : {};
-    const bottomRightStyle =
-        bracketsOnCard && docCorners
-            ? {
-                  top: `${Math.max(0, docCorners.bottomRight.y - cornerInset - cornerBracketSize)}px`,
-                  left: `${Math.max(0, docCorners.bottomRight.x - cornerInset - cornerBracketSize)}px`,
-                  right: 'auto',
-                  bottom: 'auto',
-              }
-            : {};
+    // Corners by position round the card, so each bracket points inward (byQuadrant).
+    // At rest they sit in the frame's corners, WRITTEN OUT as top/left (2026-12-01):
+    // left to the classes (right-0 / bottom-0) the return could not animate — it
+    // jumped — because a transition cannot run between `left` and `right`.
+    const bc = docCorners ? byQuadrant(docCorners) : null;
+    useEffect(() => {
+        if (bc && scannerOverlay) quadRef.current = { corners: bc, width: scannerOverlay.width, height: scannerOverlay.height };
+    });
+    /*
+     * The card held STEADY (useSteadyQuad) — it moves only when the card really
+     * moves, so detection noise no longer shakes the brackets or the blur (2026-12-02).
+     */
+    const steady = useSteadyQuad(
+        bc,
+        scannerOverlay ? Math.min(scannerOverlay.width, scannerOverlay.height) * STEADY_SHARE : 8,
+    );
+    /*
+     * A SYMMETRIC frame: the brackets sit on the card's upright outline, the same
+     * gap outside it on every side — not each on its own detected corner, which
+     * with a tilted card and per-frame noise left them uneven.
+     *
+     * The right and bottom brackets are placed by their OWN far edge
+     * (translate -100%), not by subtracting their size in px: the bracket is in
+     * scaled units and the corners are in px, so on a phone the subtraction put
+     * those two further in than the others.
+     */
+    const box = steady
+        ? {
+              l: Math.min(steady.topLeft.x, steady.bottomLeft.x),
+              r: Math.max(steady.topRight.x, steady.bottomRight.x),
+              t: Math.min(steady.topLeft.y, steady.topRight.y),
+              b: Math.max(steady.bottomLeft.y, steady.bottomRight.y),
+          }
+        : null;
+    const onCard = bracketsOnCard && !flipLockout && !!box;
+    const at = (x: number, y: number) => ({
+        top: `${Math.max(0, y)}px`,
+        left: `${Math.max(0, x)}px`,
+        right: 'auto',
+        bottom: 'auto',
+    });
+    const topLeftStyle = {
+        ...(onCard && box ? at(box.l - cornerInset - cornerGap, box.t - cornerInset - cornerGap) : at(0, 0)),
+    };
+    const topRightStyle = {
+        ...(onCard && box
+            ? at(box.r - cornerInset + cornerGap, box.t - cornerInset - cornerGap)
+            : { top: '0px', left: '100%', right: 'auto', bottom: 'auto' }),
+        transform: 'translate(-100%, 0)',
+    };
+    const bottomLeftStyle = {
+        ...(onCard && box
+            ? at(box.l - cornerInset - cornerGap, box.b - cornerInset + cornerGap)
+            : { top: '100%', left: '0px', right: 'auto', bottom: 'auto' }),
+        transform: 'translate(0, -100%)',
+    };
+    const bottomRightStyle = {
+        ...(onCard && box
+            ? at(box.r - cornerInset + cornerGap, box.b - cornerInset + cornerGap)
+            : { top: '100%', left: '100%', right: 'auto', bottom: 'auto' }),
+        transform: 'translate(-100%, -100%)',
+    };
 
     const verifyingBounds = docCorners
         ? {
@@ -971,6 +1111,13 @@ export default function IDCaptureScreen() {
     // 1. Derived booleans are declared above (before cornerColor) so they are available
     //    throughout the render. The aliases below preserve existing reference names.
 
+    // Back to aligning after a capture: the brackets' way back out (BRACKET_TRANSITION), then free.
+    useEffect(() => {
+        if (!releasing || pollState !== 'aligning' || isVerifying) return;
+        const id = window.setTimeout(() => setReleasing(false), RELEASE_BACK_MS);
+        return () => window.clearTimeout(id);
+    }, [releasing, pollState, isVerifying]);
+
     // Lift flip lockout UI only when the scanner actually detects a card on the back side
     useEffect(() => {
         if (activeSide === 'back' && isCardDetected && flipLockout) {
@@ -1002,13 +1149,30 @@ export default function IDCaptureScreen() {
         }
     }, [isCardDetected]);
 
-    // 3. Smart Auto-Capture Effect
+    /*
+     * The capture itself: HOLD_MS after the hold began (2026-12-02). Its own
+     * effect, on the hold alone. Inside the status effect below, any change to
+     * what that effect reads — centred or not, a card seen or missed for a frame —
+     * cleared the timer and started the two seconds over, so with a card in a
+     * hand it almost never fired.
+     */
+    useEffect(() => {
+        if (!holdingSteady || !isActive || isVerifying || pollState !== 'aligning' || releasing) return;
+        if (!isArmedRef.current || flipLockoutRef.current) return;
+        const id = window.setTimeout(() => {
+            if (isLockedOnRef.current) captureActionRef.current();
+        }, HOLD_MS);
+        return () => window.clearTimeout(id);
+    }, [holdingSteady, isActive, isVerifying, pollState, releasing, unlockTick]);
+
+    // 3. Smart Auto-Capture Effect — the status line while aligning
     useEffect(() => {
         // Guard: Only trigger if the camera is active, we are in the aligning phase, and not already verifying
         if (
             !isActive ||
             isVerifying ||
             pollState !== 'aligning' ||
+            releasing ||
             !isArmedRef.current ||
             flipLockoutRef.current
         ) {
@@ -1028,30 +1192,21 @@ export default function IDCaptureScreen() {
         */
         if (holdingSteady) {
             setStatusText(t('idStatusHoldSteady'));
-
-            // Fires only if the brackets are still on the card at that moment.
-            const autoCaptureTimer = setTimeout(() => {
-                if (isLockedOnRef.current) captureActionRef.current();
-            }, HOLD_MS);
-
-            return () => clearTimeout(autoCaptureTimer);
+            return;
         }
 
         if (isCardDetected && !isCardCentered) {
             // Something rectangular is in shot, but off to one side — almost
             // always furniture rather than the document being offered up.
             setStatusText(t('idStatusCenter'));
-        } else if (isLockedOn && !holdingSteady) {
+        } else if (locked && !holdingSteady) {
             setStatusText(t('idStatusHoldStill'));
         }
         // CRITICAL: handleCaptureClick is NOT in this array — the ref handles it
-    }, [isLockedOn, isCardDetected, isCardCentered, isActive, isVerifying, pollState, holdingSteady, unlockTick]);
+    }, [locked, isCardDetected, isCardCentered, isActive, isVerifying, pollState, holdingSteady, unlockTick, releasing]);
 
     return (
         <div className="flex flex-col items-center justify-start h-full bg-white">
-            {showFlash && (
-                <div className="absolute inset-0 z-100 bg-white opacity-80 transition-opacity duration-150 pointer-events-none" />
-            )}
             {/* {debugPreview && (
                 <img
                     src={debugPreview}
@@ -1227,6 +1382,7 @@ export default function IDCaptureScreen() {
                 {rawPreview && (
                     <video
                         ref={(el) => {
+                            rawVideoRef.current = el;
                             if (el && el.srcObject !== rawPreview) {
                                 el.srcObject = rawPreview;
                                 void el.play().catch(() => {});
@@ -1241,95 +1397,105 @@ export default function IDCaptureScreen() {
                     />
                 )}
                 <canvas ref={canvasRef} className="hidden" />
+                {/* Soft focus round the card once we are sure it is the document — a
+                    gentle blur that fades in, where a near-black mask used to snap onto
+                    any rectangle (2026-12-01). Mirrored by its numbers, not CSS: see
+                    DocFocus. */}
                 {scannerOverlay && (
-                    <svg
-                        className="absolute inset-0 pointer-events-none"
-                        viewBox={`0 0 ${scannerOverlay.width} ${scannerOverlay.height}`}
-                        preserveAspectRatio="none"
-                        aria-hidden="true"
-                        // The scanner analyses the RAW camera frame, but the video is
-                        // CSS-mirrored for the user (always on desktop — useCamera forces
-                        // shouldMirror there). Without the same flip the overlay lands on
-                        // the opposite side of the frame: hold the card left of centre and
-                        // the box appears on the right, over the user's face, which reads
-                        // as "it's detecting my face" when detection is actually fine.
-                        style={{ transform: shouldMirror ? 'scaleX(-1)' : undefined }}
-                    >
-                        <path
-                            d={scannerOverlay.pathD}
-                            fill="rgba(0, 0, 0, 0.85)"
-                            fillRule="evenodd"
-                        />
-                    </svg>
+                    <DocFocus
+                        corners={steady}
+                        width={scannerOverlay.width}
+                        height={scannerOverlay.height}
+                        mirror={!!shouldMirror}
+                        on={bracketsOnCard && !flipLockout}
+                        // The picture on screen: the phone's, over a hand-off.
+                        source={() => (rawPreview ? rawVideoRef.current : videoRef.current)}
+                    />
                 )}
 
-                {/* Corner brackets — animate from frame edges onto the detected card */}
-                {!flipLockout && (
-                    // Same mirror as the overlay above — these brackets are positioned
-                    // from docCorners, which are raw-frame coordinates.
-                    //
-                    // `dir="ltr"` for the same reason: raw-frame coordinates are
-                    // left-to-right in every language, and this subtree must not pick
-                    // up the RTL flip from <html dir> (see the note on the styles).
+                {/* Corner brackets — animate from frame edges onto the detected card. Always
+                    mounted (2026-12-02): hidden while the card is turned over, they jumped
+                    away from it instead of easing back to the frame.
+                    Same mirror as the overlay above — positioned from raw-frame
+                    coordinates; `dir="ltr"` for the same reason: those run left to
+                    right in every language, so no RTL flip from <html dir> here. */}
+                <div
+                    dir="ltr"
+                    className="absolute inset-20 pointer-events-none"
+                    style={{ transform: shouldMirror ? 'scaleX(-1)' : undefined }}
+                >
+                    {/* Top-left */}
                     <div
-                        dir="ltr"
-                        className="absolute inset-20 pointer-events-none"
-                        style={{ transform: shouldMirror ? 'scaleX(-1)' : undefined }}
-                    >
-                        {/* Top-left */}
-                        <div
-                            className="absolute top-0 left-0 w-18 h-18"
-                            style={{
-                                borderTop: `3px solid ${cornerColor}`,
-                                borderLeft: `3px solid ${cornerColor}`,
-                                borderRadius: '10px 0 0 0',
-                                transition:
-                                    'top 0.25s ease, left 0.25s ease, border-color 0.5s ease',
-                                ...topLeftStyle,
-                            }}
-                        />
-                        {/* Top-right */}
-                        <div
-                            className="absolute top-0 right-0 w-18 h-18"
-                            style={{
-                                borderTop: `3px solid ${cornerColor}`,
-                                borderRight: `3px solid ${cornerColor}`,
-                                borderRadius: '0 10px 0 0',
-                                transition:
-                                    'top 0.25s ease, left 0.25s ease, border-color 0.5s ease',
-                                ...topRightStyle,
-                            }}
-                        />
-                        {/* Bottom-left */}
-                        <div
-                            className="absolute bottom-0 left-0 w-18 h-18"
-                            style={{
-                                borderBottom: `3px solid ${cornerColor}`,
-                                borderLeft: `3px solid ${cornerColor}`,
-                                borderRadius: '0 0 0 10px',
-                                transition:
-                                    'top 0.25s ease, left 0.25s ease, border-color 0.5s ease',
-                                ...bottomLeftStyle,
-                            }}
-                        />
-                        {/* Bottom-right */}
-                        <div
-                            className="absolute bottom-0 right-0 w-18 h-18"
-                            style={{
-                                borderBottom: `3px solid ${cornerColor}`,
-                                borderRight: `3px solid ${cornerColor}`,
-                                borderRadius: '0 0 10px 0',
-                                transition:
-                                    'top 0.25s ease, left 0.25s ease, border-color 0.5s ease',
-                                ...bottomRightStyle,
-                            }}
-                        />
-                    </div>
-                )}
+                        className="absolute top-0 left-0 w-18 h-18"
+                        style={{
+                            borderTop: `3px solid ${cornerColor}`,
+                            borderLeft: `3px solid ${cornerColor}`,
+                            borderRadius: '10px 0 0 0',
+                            transition:
+                                BRACKET_TRANSITION,
+                            ...topLeftStyle,
+                        }}
+                    />
+                    {/* Top-right */}
+                    <div
+                        className="absolute top-0 right-0 w-18 h-18"
+                        style={{
+                            borderTop: `3px solid ${cornerColor}`,
+                            borderRight: `3px solid ${cornerColor}`,
+                            borderRadius: '0 10px 0 0',
+                            transition:
+                                BRACKET_TRANSITION,
+                            ...topRightStyle,
+                        }}
+                    />
+                    {/* Bottom-left */}
+                    <div
+                        className="absolute bottom-0 left-0 w-18 h-18"
+                        style={{
+                            borderBottom: `3px solid ${cornerColor}`,
+                            borderLeft: `3px solid ${cornerColor}`,
+                            borderRadius: '0 0 0 10px',
+                            transition:
+                                BRACKET_TRANSITION,
+                            ...bottomLeftStyle,
+                        }}
+                    />
+                    {/* Bottom-right */}
+                    <div
+                        className="absolute bottom-0 right-0 w-18 h-18"
+                        style={{
+                            borderBottom: `3px solid ${cornerColor}`,
+                            borderRight: `3px solid ${cornerColor}`,
+                            borderRadius: '0 0 10px 0',
+                            transition:
+                                BRACKET_TRANSITION,
+                            ...bottomRightStyle,
+                        }}
+                    />
+                </div>
                 {(pollState === 'processing' || isVerifying) && debugPreview && (
-                    <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm">
+                    // Fades and settles in over a soft blur, rather than popping up over
+                    // near-black (2026-12-01).
+                    <motion.div
+                        // The LIVE camera behind, softly blurred — no black, no white
+                        // (2026-12-01). The camera keeps running while the card is checked.
+                        className="absolute inset-0 z-50 flex items-center justify-center overflow-hidden"
+                        style={{ backdropFilter: 'blur(14px) saturate(1.15)', WebkitBackdropFilter: 'blur(14px) saturate(1.15)' }}
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
+                    >
                         {/* Relative wrapper is CRITICAL for the 100% height animation to work */}
-                        <div className="relative w-11/12 max-w-md overflow-hidden rounded-xl border border-white/20 shadow-2xl">
+                        <motion.div
+                            // From the ID's place on screen up to flat and centred
+                            // (cardFrom); and, once it is taken, on into its slot below —
+                            // the same layoutId as the slot's picture (2026-12-02).
+                            layoutId={`idcard-${isPassport ? 'front' : activeSide}`}
+                            className="relative w-11/12 max-w-md overflow-hidden rounded-xl"
+                            initial={{ ...cardFrom, opacity: 0.85 }}
+                            animate={{ x: 0, y: 0, scale: 1, rotate: 0, opacity: 1 }}
+                            transition={{ duration: 0.85, ease: [0.22, 1, 0.36, 1] }}
+                        >
                             {/* The frozen captured card */}
                             <img
                                 src={debugPreview}
@@ -1337,20 +1503,11 @@ export default function IDCaptureScreen() {
                                 className="w-full h-auto object-contain"
                             />
 
-                            {/* Framer Motion laser scanner */}
-                            <motion.div
-                                className="absolute start-0 end-0 pointer-events-none z-20"
-                                style={{
-                                    height: '3px',
-                                    background:
-                                        'linear-gradient(90deg, transparent 0%, rgba(122,168,255,0.95) 50%, transparent 100%)',
-                                    boxShadow: '0 0 14px 3px rgba(122,168,255,0.7)',
-                                }}
-                                animate={{ top: ['0%', '100%', '0%'] }}
-                                transition={{ duration: 3, repeat: Infinity, ease: 'easeInOut' }}
-                            />
-                        </div>
-                    </div>
+                            {/* The same scan as a read QR code (ScanOverlay): a line down and
+                                back up, the card sharp round it and blurred away from it. */}
+                            <ScanOverlay image={debugPreview} thin />
+                        </motion.div>
+                    </motion.div>
                 )}
 
                 {/* Stability progress bar — fills as the frame holds steady */}
@@ -1387,8 +1544,11 @@ export default function IDCaptureScreen() {
                 )}
 
                 {/* Status overlay inside the frame */}
-                {(cameraError || (pollState !== 'idle' && pollState !== 'done')) && (
-                    <div className="absolute bottom-16 start-16 end-16 z-20 text-center">
+                {/* The same small frosted badge as the face check (2026-12-01) — and not
+                    on the computer over a hand-off, where the phone shows it; a camera
+                    error still shows, it is about this computer. */}
+                {(cameraError || (pollState !== 'idle' && pollState !== 'done' && !rawPreview)) && (
+                    <div className="absolute inset-x-0 bottom-8 z-20 flex justify-center px-12 text-center">
                         {/*
                           The camera error speaks in the STATUS line's place
                           rather than in a block of its own below the frame.
@@ -1405,7 +1565,12 @@ export default function IDCaptureScreen() {
                           the corner works without any of that, and is worth
                           pointing at from the one place they are looking.
                         */}
-                        <p className="text-xs text-white bg-black/50 rounded-lg px-12 py-8">
+                        <p
+                            className={`rz-frost fz-12 leading-snug font-medium text-white ${
+                                cameraError ? 'rad-12' : 'rz-pill rad-12'
+                            }`}
+                            style={{ padding: '0.3125rem 0.625rem' }}
+                        >
                             {cameraError
                                 ? `${t(cameraErrorKind === 'denied' ? 'idCameraDenied' : 'idCameraFailed')} ${t('idCameraErrorPhone')}`
                                 : statusText}
@@ -1485,7 +1650,9 @@ export default function IDCaptureScreen() {
                 }}
                 idPreview={pollState === 'processing' || isVerifying ? debugPreview : null}
                 // The QR waits for "Start Live Detection Your ID" (2026-11-23).
-                armed={handoffArmed}
+                // Not once every side is captured: the phone then closes, and no new
+                // QR may open before the next step (2026-12-01).
+                armed={handoffArmed && !(pollState === 'done' && (isPassport || activeSide === 'back'))}
                 onLive={() => {
                     void startCamera();
                 }}
@@ -1589,16 +1756,21 @@ export default function IDCaptureScreen() {
             */}
             {isPassport ? (
                 <div className="flex shrink-0 justify-center mb-12">
+                    {/* Not clipped (no overflow-hidden): the card flies in from the frame and
+                        must be seen on its way; the picture rounds itself. */}
                     <div
-                        className={`w-306 h-180 rad-15 overflow-hidden ${
+                        className={`w-306 h-180 rad-15 ${
                             frontImageData ? 'bg-gray-100 border border-gray-100' : ''
                         }`}
                     >
                         {frontImageData && (
-                            <img
+                            <motion.img
+                                // Flies in from the frame, shrinking to fit (2026-12-02).
+                                layoutId="idcard-front"
+                                transition={{ duration: 0.9, ease: [0.22, 1, 0.36, 1] }}
                                 src={frontImageData}
                                 alt="Passport"
-                                className="w-full h-full object-cover"
+                                className="w-full h-full rad-15 object-cover"
                             />
                         )}
                     </div>
@@ -1610,28 +1782,34 @@ export default function IDCaptureScreen() {
                 // disagreement between them is visible as a wobble.
                 <div className="flex shrink-0 gap-4 mb-12">
                     <div
-                        className={`flex-1 w-153 h-96 rad-15 overflow-hidden ${
+                        className={`flex-1 w-153 h-96 rad-15 ${
                             frontImageData ? 'bg-gray-100 border border-gray-100' : ''
                         }`}
                     >
                         {frontImageData && (
-                            <img
+                            <motion.img
+                                // Flies in from the frame, shrinking to fit (2026-12-02).
+                                layoutId="idcard-front"
+                                transition={{ duration: 0.9, ease: [0.22, 1, 0.36, 1] }}
                                 src={frontImageData}
                                 alt="Front"
-                                className="w-full h-full object-cover"
+                                className="w-full h-full rad-15 object-cover"
                             />
                         )}
                     </div>
                     <div
-                        className={`flex-1 w-153 h-96 rad-15 overflow-hidden ${
+                        className={`flex-1 w-153 h-96 rad-15 ${
                             backImageData ? 'bg-gray-100 border border-gray-100' : ''
                         }`}
                     >
                         {backImageData && (
-                            <img
+                            <motion.img
+                                // Flies in from the frame, shrinking to fit (2026-12-02).
+                                layoutId="idcard-back"
+                                transition={{ duration: 0.9, ease: [0.22, 1, 0.36, 1] }}
                                 src={backImageData}
                                 alt="Back"
-                                className="w-full h-full object-cover"
+                                className="w-full h-full rad-15 object-cover"
                             />
                         )}
                     </div>
