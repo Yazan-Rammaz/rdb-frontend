@@ -1,14 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-    ICE_SERVERS,
-    iceGatheringComplete,
-    newRoomId,
-    putSdp,
-    waitForSdp,
-} from './signaling';
+import { fetchIceServers, iceGatheringComplete, newRoomId, putSdp, waitForSdp } from './signaling';
 import { installCameraShim, uninstallCameraShim, endRelayedTrack } from './cameraShim';
+import { connectRemoteZoom, disconnectRemoteZoom } from './remoteZoom';
 
 /**
  * The desktop half of the camera hand-off.
@@ -52,10 +47,16 @@ export type HandoffMessage =
     | { type: 'progress'; value: number | null }
     /** PHONE → computer: the person pressed retry on the phone. */
     | { type: 'retry' }
+    /** The computer is finished with this camera: the phone closes it now (see stop). */
+    | { type: 'end' }
     /** The ID scanner's screen, drawn on the phone (2026-11-24). */
     | { type: 'id'; id: IdMirror }
     /** The captured card while it is checked (sent once per capture, small). */
-    | { type: 'idPreview'; src: string | null };
+    | { type: 'idPreview'; src: string | null }
+    /** PHONE → computer: its camera's zoom range and current value (remoteZoom). */
+    | { type: 'zoomCaps'; min: number; max: number; step: number; value: number }
+    /** The zoom the computer wants the phone's camera at; the phone glides there. */
+    | { type: 'zoom'; value: number };
 
 /**
  * What the ID scanner shows, for the phone to draw over its own picture.
@@ -94,7 +95,6 @@ export type HandoffPhase =
     | 'live'
     | 'failed';
 
-
 /*
  * `disconnected` is often a passing state, not an end: ICE's consent checks
  * arrive late while the computer is busy (AWS's detector, measured 2026-11-24)
@@ -106,48 +106,82 @@ export type HandoffPhase =
  */
 const DROP_GRACE_MS = 8000;
 
-/**
- * What the link looked like when it dropped, in the log (2026-11-24): how the two
- * are connected (direct on the Wi-Fi, or through the internet), the round trip,
- * the bandwidth the computer estimated, and how much video had arrived. A drop
- * then says whether it was congestion, a network change, or the phone going quiet.
- */
-async function reportDrop(pc: RTCPeerConnection) {
-    try {
-        const stats = await pc.getStats();
-        let pair: Record<string, unknown> | null = null;
-        let video: Record<string, unknown> | null = null;
-        const byId = new Map<string, Record<string, unknown>>();
-        stats.forEach((r) => byId.set(r.id, r as Record<string, unknown>));
-        stats.forEach((r) => {
-            const s = r as Record<string, unknown>;
-            if (s.type === 'candidate-pair' && (s.nominated || s.selected) && s.state === 'succeeded') pair = s;
-            if (s.type === 'inbound-rtp' && s.kind === 'video') video = s;
-        });
-        const p = pair as Record<string, unknown> | null;
-        const v = video as Record<string, unknown> | null;
-        const local = p ? byId.get(String(p.localCandidateId)) : undefined;
-        const remote = p ? byId.get(String(p.remoteCandidateId)) : undefined;
-        console.info('[handoff] link dropped', {
-            state: pc.connectionState,
-            route: local && remote ? `${local.candidateType}/${local.protocol} ↔ ${remote.candidateType}` : null,
-            rttMs: typeof p?.currentRoundTripTime === 'number' ? Math.round(p.currentRoundTripTime * 1000) : null,
-            inKbps: typeof p?.availableIncomingBitrate === 'number' ? Math.round(p.availableIncomingBitrate / 1000) : null,
-            framesReceived: v?.framesReceived ?? null,
-            framesDropped: v?.framesDropped ?? null,
-            packetsLost: v?.packetsLost ?? null,
-            bytesReceived: v?.bytesReceived ?? null,
-        });
-    } catch {
-        /* nothing to report */
-    }
-}
-
 /** On localhost, the LAN address a phone can open (NEXT_PUBLIC_DEV_LAN_ORIGIN). */
 function handoffOrigin(): string {
     const local = /^(localhost|127.0.0.1|[::1])$/.test(window.location.hostname);
     const lan = process.env.NEXT_PUBLIC_DEV_LAN_ORIGIN;
     return local && lan ? lan : window.location.origin;
+}
+
+/** How long a finished link stays open so its last messages reach the phone (see stop). */
+const CLOSE_DELAY_MS = 400;
+
+/** The error when a phone scanned but no connection could be made (see start). */
+export const LINK_FAILED = 'link-failed';
+
+/** Above this much unsent on the data channel, state updates wait for the next beat. */
+const CHANNEL_BACKLOG_BYTES = 16_000;
+
+/** The shortest `connecting`: one full sweep of the frame's scan line (HandoffQr). */
+const SCAN_MIN_MS = 1600;
+
+/**
+ * How long a code waits to be scanned before it is replaced, silently (ms). The
+ * signaling room behind it lives two minutes (`waitForSdp`'s 410); replaced well
+ * inside that, so no code on screen is ever one that has expired.
+ */
+const CODE_REFRESH_MS = 100_000;
+
+/** Resolves when the peer link is connected; rejects if it fails, closes or is aborted. */
+function linkConnected(pc: RTCPeerConnection, signal: AbortSignal): Promise<void> {
+    if (pc.connectionState === 'connected') return Promise.resolve();
+    return new Promise((resolve, reject) => {
+        const done = () => {
+            pc.removeEventListener('connectionstatechange', check);
+            signal.removeEventListener('abort', aborted);
+        };
+        const check = () => {
+            if (pc.connectionState === 'connected') {
+                done();
+                resolve();
+            } else if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+                done();
+                // Named, so the screen can say what happened (LINK_FAILED).
+                reject(Object.assign(new Error('The phone could not connect.'), { name: 'LinkFailed' }));
+            }
+        };
+        const aborted = () => {
+            done();
+            reject(new DOMException('aborted', 'AbortError'));
+        };
+        pc.addEventListener('connectionstatechange', check);
+        signal.addEventListener('abort', aborted);
+    });
+}
+
+/**
+ * Resolves when the phone's video is flowing. A remote track is `muted` until
+ * media arrives on it, and unmutes with the first packets.
+ */
+function firstVideo(stream: MediaStream, signal: AbortSignal): Promise<void> {
+    const track = stream.getVideoTracks()[0];
+    if (!track || !track.muted) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+        const done = () => {
+            track.removeEventListener('unmute', unmuted);
+            signal.removeEventListener('abort', aborted);
+        };
+        const unmuted = () => {
+            done();
+            resolve();
+        };
+        const aborted = () => {
+            done();
+            reject(new DOMException('aborted', 'AbortError'));
+        };
+        track.addEventListener('unmute', unmuted);
+        signal.addEventListener('abort', aborted);
+    });
 }
 
 export function useCameraHandoff({ onPhoneRetry }: { onPhoneRetry?: () => void } = {}) {
@@ -184,11 +218,29 @@ export function useCameraHandoff({ onPhoneRetry }: { onPhoneRetry?: () => void }
         abortRef.current?.abort();
         abortRef.current = null;
 
-        hintsRef.current?.close();
+        // Say so before closing (2026-11-25). Closing alone, the phone only learnt it
+        // when the link timed out — up to ~30 s of its camera still filming after face
+        // reverify ended. And the message must get OUT: closed in the same instant, a
+        // real network dropped it — "end", and the "passed" sent just before it — and
+        // the phone stayed on "checking". So the old link closes CLOSE_DELAY_MS later;
+        // this hook lets go of it at once, so a new hand-off never touches it.
+        const channel = hintsRef.current;
+        const pc = pcRef.current;
         hintsRef.current = null;
-
-        pcRef.current?.close();
         pcRef.current = null;
+        if (channel?.readyState === 'open') {
+            try {
+                channel.send(JSON.stringify({ type: 'end' } satisfies HandoffMessage));
+            } catch {
+                /* closing anyway */
+            }
+        }
+        if (channel || pc) {
+            setTimeout(() => {
+                channel?.close();
+                pc?.close();
+            }, CLOSE_DELAY_MS);
+        }
 
         streamRef.current?.getTracks().forEach(endRelayedTrack);
         streamRef.current = null;
@@ -197,6 +249,7 @@ export function useCameraHandoff({ onPhoneRetry }: { onPhoneRetry?: () => void }
         // point every later camera request at a dead stream, and the screens
         // would show a frozen frame rather than an error anybody could act on.
         uninstallCameraShim();
+        disconnectRemoteZoom();
 
         setPhase('idle');
         setUrl(null);
@@ -209,104 +262,228 @@ export function useCameraHandoff({ onPhoneRetry }: { onPhoneRetry?: () => void }
 
     const start = useCallback(
         async (facing: HandoffFacing) => {
-            stop();
-
-            setPhase('preparing');
-            setError(null);
-
-            const room = newRoomId();
-            const abort = new AbortController();
-            abortRef.current = abort;
-
-            try {
-                const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
-                pcRef.current = pc;
-
-                // recvonly: this side never sends. The desktop has no camera —
-                // that is the entire reason we are here — and asking for a
-                // sendrecv transceiver would make the browser try to open one.
-                pc.addTransceiver('video', { direction: 'recvonly' });
-
-                // Before createOffer — see hintsRef.
-                hintsRef.current = pc.createDataChannel('hints', {
-                    // Guidance is only useful while it is true. A dropped hint
-                    // is replaced by the next one a few hundred milliseconds
-                    // later, so retransmitting a stale one is worse than losing
-                    // it.
-                    ordered: false,
-                    maxRetransmits: 0,
-                });
-                // The phone closed its page (or its browser): the channel closes within
-                // a moment, long before the connection admits it is gone — and in the
-                // meantime every camera screen was fed black ("Too dark — find more
-                // light"). The hand-off ends now, which opens a new QR (2026-11-24).
-                // This hand-off's own channel: a LATER one replaces it in hintsRef.
-                const channel = hintsRef.current;
-                channel.addEventListener('message', (m) => {
-                    try {
-                        const msg = JSON.parse(String(m.data)) as HandoffMessage;
-                        if (msg.type === 'retry') retryRef.current?.();
-                    } catch {
-                        /* not ours */
-                    }
-                });
-                channel.addEventListener('close', () => {
-                    // Only while it is still THE hand-off. Starting a new code closes the
-                    // old channel, and its close arrives after the new one has begun: ending
-                    // "the hand-off" then killed the NEW one, and the frame went black
-                    // (the retry under the QR, 2026-11-24).
-                    if (hintsRef.current !== channel) return;
+            /*
+             * `silent`: a code REFRESHED in place (2026-12-01). A code's room on the
+             * signaling relay lives two minutes; a QR left on screen longer was
+             * scanned into a room that was gone, and the phone sat on a black
+             * camera until somebody pressed "New code". Now, while a code waits,
+             * it is replaced before it expires (CODE_REFRESH_MS) — and if one does
+             * expire anyway (a laptop asleep), it is replaced then. Either way
+             * SILENTLY: the phase stays `waiting`, the old code stays up until the
+             * new one is ready, and the frame just swaps it — no generating
+             * animation, no blur.
+             */
+            const run = async (silent: boolean): Promise<void> => {
+                if (silent) {
+                    // Only this code's resources: nothing on screen changes. The
+                    // channel is let go of BEFORE it closes, so its close handler
+                    // does not read the refresh as the hand-off ending.
+                    abortRef.current?.abort();
+                    abortRef.current = null;
+                    const oldChannel = hintsRef.current;
+                    hintsRef.current = null;
+                    oldChannel?.close();
+                    pcRef.current?.close();
+                    pcRef.current = null;
+                } else {
                     stop();
-                });
+                    setPhase('preparing');
+                    setError(null);
+                }
 
-                const streamReady = new Promise<MediaStream>((resolve) => {
-                    pc.ontrack = (e) => resolve(e.streams[0]);
-                });
+                const room = newRoomId();
+                const roomUrl = `${handoffOrigin()}/handoff/${room}?c=${facing}`;
+                // Known now, so the frame can draw THIS code blurred while it is made, and
+                // the blur lifts off the same dots (2026-12-01). It cannot be scanned through
+                // the blur; `phase` still says when it is ready. (A silent refresh keeps
+                // the old code up until the new one is ready — below.)
+                if (!silent) setUrl(roomUrl);
+                const abort = new AbortController();
+                abortRef.current = abort;
 
-                await pc.setLocalDescription(await pc.createOffer());
-                await iceGatheringComplete(pc);
-                await putSdp(room, 'offer', pc.localDescription?.sdp ?? '');
+                try {
+                    const iceServers = await fetchIceServers();
+                    if (abort.signal.aborted) return;
+                    const pc = new RTCPeerConnection({ iceServers });
+                    pcRef.current = pc;
 
-                // Only now is there something to scan.
-                setUrl(`${handoffOrigin()}/handoff/${room}?c=${facing}`);
-                setPhase('waiting');
+                    // recvonly: this side never sends. The desktop has no camera —
+                    // that is the entire reason we are here — and asking for a
+                    // sendrecv transceiver would make the browser try to open one.
+                    pc.addTransceiver('video', { direction: 'recvonly' });
 
-                const answer = await waitForSdp(room, 'answer', abort.signal);
-                if (abort.signal.aborted) return;
+                    // Before createOffer — see hintsRef.
+                    hintsRef.current = pc.createDataChannel('hints', {
+                        /*
+                         * Ordered and reliable (2026-12-02). It was unordered with no
+                         * retransmits, for freshness — but then the ID's "finished"
+                         * could arrive after the "end" that follows it, or not at all,
+                         * and the phone said "session ended" over a passed check.
+                         * Freshness now comes from not sending into a backlog (post).
+                         */
+                        ordered: true,
+                    });
+                    // The phone closed its page (or its browser): the channel closes within
+                    // a moment, long before the connection admits it is gone — and in the
+                    // meantime every camera screen was fed black ("Too dark — find more
+                    // light"). The hand-off ends now, which opens a new QR (2026-11-24).
+                    // This hand-off's own channel: a LATER one replaces it in hintsRef.
+                    const channel = hintsRef.current;
+                    channel.addEventListener('message', (m) => {
+                        try {
+                            const msg = JSON.parse(String(m.data)) as HandoffMessage;
+                            if (msg.type === 'retry') retryRef.current?.();
+                            // The phone's camera can zoom: the capture screen's auto-zoom
+                            // drives it from here (remoteZoom).
+                            if (msg.type === 'zoomCaps') {
+                                connectRemoteZoom(msg, (value) => {
+                                    if (channel.readyState === 'open') {
+                                        channel.send(
+                                            JSON.stringify({
+                                                type: 'zoom',
+                                                value,
+                                            } satisfies HandoffMessage),
+                                        );
+                                    }
+                                });
+                            }
+                        } catch {
+                            /* not ours */
+                        }
+                    });
+                    channel.addEventListener('close', () => {
+                        // Only while it is still THE hand-off. Starting a new code closes the
+                        // old channel, and its close arrives after the new one has begun: ending
+                        // "the hand-off" then killed the NEW one, and the frame went black
+                        // (the retry under the QR, 2026-11-24).
+                        if (hintsRef.current !== channel) return;
+                        stop();
+                    });
 
-                setPhase('connecting');
-                await pc.setRemoteDescription({ type: 'answer', sdp: answer });
+                    const streamReady = new Promise<MediaStream>((resolve) => {
+                        pc.ontrack = (e) => {
+                            /*
+                             * No jitter buffer to speak of (2026-12-02): the browser's
+                             * default holds frames back for smoothness, and every frame
+                             * it holds is a frame the scanner sees late — the computer
+                             * captured while the phone still showed scanning. Live
+                             * detection wants the newest frame, not the smoothest.
+                             */
+                            try {
+                                (e.receiver as RTCRtpReceiver & { jitterBufferTarget?: number }).jitterBufferTarget = 0;
+                                (e.receiver as RTCRtpReceiver & { playoutDelayHint?: number }).playoutDelayHint = 0;
+                            } catch {
+                                /* not supported here: the default delay */
+                            }
+                            resolve(e.streams[0] ?? new MediaStream([e.track]));
+                        };
+                    });
 
-                const stream = await streamReady;
-                if (abort.signal.aborted) return;
+                    await pc.setLocalDescription(await pc.createOffer());
+                    await iceGatheringComplete(pc);
+                    await putSdp(room, 'offer', pc.localDescription?.sdp ?? '');
 
-                streamRef.current = stream;
-                installCameraShim(stream);
-                setPhase('live');
-                setUrl(null);
+                    // Only now is there something to scan.
+                    if (silent) setUrl(roomUrl);
+                    setPhase('waiting');
 
-                // If the phone walks away, the shim is feeding a dead stream —
-                // so the hand-off ends rather than leaving every camera screen
-                // frozen on the last frame it received.
-                // The same when the phone's video track itself ends (its camera
-                // closed) while the connection lingers.
-                stream.getVideoTracks().forEach((t) => t.addEventListener('ended', stop));
-                let dropTimer: ReturnType<typeof setTimeout> | null = null;
-                pc.addEventListener('connectionstatechange', () => {
-                    if (dropTimer) {
-                        clearTimeout(dropTimer);
-                        dropTimer = null;
+                    // Waited for until the code is due for a refresh, not longer.
+                    const answerWait = new AbortController();
+                    abort.signal.addEventListener('abort', () => answerWait.abort());
+                    let due = false;
+                    const refreshTimer = setTimeout(() => {
+                        due = true;
+                        answerWait.abort();
+                    }, CODE_REFRESH_MS);
+                    let answer: string;
+                    // The phone opened the code (the relay's 202): "scanned" from now,
+                    // and the code is no longer replaced while its camera is allowed.
+                    let scannedAt = 0;
+                    const onSeen = () => {
+                        clearTimeout(refreshTimer);
+                        scannedAt = performance.now();
+                        setPhase('connecting');
+                    };
+                    try {
+                        answer = await waitForSdp(room, 'answer', answerWait.signal, undefined, onSeen);
+                    } catch (err) {
+                        clearTimeout(refreshTimer);
+                        if (abort.signal.aborted) return;
+                        // Due, or expired anyway: a fresh code, silently.
+                        if (due || (err as Error)?.name === 'RoomExpired') return run(true);
+                        throw err;
                     }
-                    if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') void reportDrop(pc);
-                    if (pc.connectionState === 'failed' || pc.connectionState === 'closed') stop();
-                    else if (pc.connectionState === 'disconnected') dropTimer = setTimeout(stop, DROP_GRACE_MS);
-                });
-            } catch (err) {
-                if ((err as Error)?.name === 'AbortError') return;
-                console.error('[handoff] failed:', err);
-                setError((err as Error)?.message ?? 'The hand-off could not be started.');
-                setPhase('failed');
-            }
+                    clearTimeout(refreshTimer);
+                    if (abort.signal.aborted) return;
+
+                    if (!scannedAt) {
+                        scannedAt = performance.now();
+                        setPhase('connecting');
+                    }
+                    await pc.setRemoteDescription({ type: 'answer', sdp: answer });
+
+                    const stream = await streamReady;
+                    if (abort.signal.aborted) return;
+
+                    /*
+                     * `connecting` holds until the phone's video is actually arriving,
+                     * and for at least one sweep of the frame's scan line (2026-12-01).
+                     *
+                     * The phone now answers the moment its page opens and puts its camera
+                     * in only once the person allows it (PhoneCamera), so this phase is
+                     * "scanned, waiting for the phone's camera" — prompt included. Going
+                     * live on the link alone would hand the camera screens a track with
+                     * nothing in it yet.
+                     */
+                    await linkConnected(pc, abort.signal);
+                    await firstVideo(stream, abort.signal);
+                    const wait = SCAN_MIN_MS - (performance.now() - scannedAt);
+                    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+                    if (abort.signal.aborted) return;
+
+                    streamRef.current = stream;
+                    installCameraShim(stream);
+                    setPhase('live');
+                    setUrl(null);
+
+                    // If the phone walks away, the shim is feeding a dead stream —
+                    // so the hand-off ends rather than leaving every camera screen
+                    // frozen on the last frame it received.
+                    // The same when the phone's video track itself ends (its camera
+                    // closed) while the connection lingers.
+                    stream.getVideoTracks().forEach((t) => t.addEventListener('ended', stop));
+                    let dropTimer: ReturnType<typeof setTimeout> | null = null;
+                    pc.addEventListener('connectionstatechange', () => {
+                        if (dropTimer) {
+                            clearTimeout(dropTimer);
+                            dropTimer = null;
+                        }
+                        if (pc.connectionState === 'failed' || pc.connectionState === 'closed') stop();
+                        else if (pc.connectionState === 'disconnected') dropTimer = setTimeout(stop, DROP_GRACE_MS);
+                    });
+                } catch (err) {
+                    if ((err as Error)?.name === 'AbortError') return;
+                    console.error('[handoff] failed:', err);
+                    /*
+                     * Scanned, but the two could not reach each other (2026-12-02): no
+                     * route between the networks — mobile data, Wi-Fi that keeps
+                     * devices apart, a VPN. Not "couldn't create the code"; and the
+                     * link is closed so the phone says the same at once.
+                     */
+                    if ((err as Error)?.name === 'LinkFailed') {
+                        const ch = hintsRef.current;
+                        hintsRef.current = null;
+                        ch?.close();
+                        pcRef.current?.close();
+                        pcRef.current = null;
+                        setError(LINK_FAILED);
+                    } else {
+                        setError((err as Error)?.message ?? 'The hand-off could not be started.');
+                    }
+                    setPhase('failed');
+                }
+            };
+            return run(false);
         },
         [stop],
     );
@@ -319,15 +496,22 @@ export function useCameraHandoff({ onPhoneRetry }: { onPhoneRetry?: () => void }
      * — the check's guidance, and whether live video is still wanted — and a
      * plain string cannot say which it is.
      */
-    const post = useCallback((msg: HandoffMessage) => {
+    /*
+     * The ID mirror is sent only when the channel is not backed up (2026-12-02). It is
+     * "the latest state", resent on the next beat; queued behind a backlog it
+     * reached the phone late and in a burst — the phone still scanning after the
+     * computer had captured. Returns whether it went.
+     */
+    const post = useCallback((msg: HandoffMessage): boolean => {
         const ch = hintsRef.current;
-        if (ch?.readyState === 'open') ch.send(JSON.stringify(msg));
+        if (ch?.readyState !== 'open') return false;
+        // One-off messages (stage, camera, the card preview) always go.
+        if (msg.type === 'id' && ch.bufferedAmount > CHANNEL_BACKLOG_BYTES) return false;
+        ch.send(JSON.stringify(msg));
+        return true;
     }, []);
 
-    const sendHint = useCallback(
-        (text: string) => post({ type: 'hint', text }),
-        [post],
-    );
+    const sendHint = useCallback((text: string) => post({ type: 'hint', text }), [post]);
 
     /**
      * Tell the phone whether its camera is still wanted.
@@ -336,15 +520,24 @@ export function useCameraHandoff({ onPhoneRetry }: { onPhoneRetry?: () => void }
      * judge, and the phone should stop filming and show what was captured
      * rather than a live picture of somebody waiting.
      */
-    const sendCameraLive = useCallback(
-        (live: boolean) => post({ type: 'camera', live }),
-        [post],
-    );
+    const sendCameraLive = useCallback((live: boolean) => post({ type: 'camera', live }), [post]);
 
     const sendStage = useCallback((stage: PhoneStage) => post({ type: 'stage', stage }), [post]);
     const sendProgress = useCallback((value: number | null) => post({ type: 'progress', value }), [post]);
     const sendId = useCallback((id: IdMirror) => post({ type: 'id', id }), [post]);
     const sendIdPreview = useCallback((src: string | null) => post({ type: 'idPreview', src }), [post]);
 
-    return { phase, url, error, start, stop, sendHint, sendCameraLive, sendStage, sendProgress, sendId, sendIdPreview };
+    return {
+        phase,
+        url,
+        error,
+        start,
+        stop,
+        sendHint,
+        sendCameraLive,
+        sendStage,
+        sendProgress,
+        sendId,
+        sendIdPreview,
+    };
 }

@@ -14,6 +14,7 @@ import { PasskeyProvider } from '@/context/PasskeyContext';
 import { Quicksand } from 'next/font/google';
 import ProcessEnvLogger from '@/components/debug/ProcessEnvLogger';
 import { Observe, ObserveCorrelation } from '@/components/observe/Observe';
+import { KycPreload } from '@/features/kyc/components/KycPreload';
 
 /**
  * Global viewport configuration
@@ -61,6 +62,9 @@ export default function RootLayout({
                     in place before any provider below can throw or call the API */}
                 <Observe />
                 <ProcessEnvLogger />
+                {/* Fetches the face model into the cache on any page, when idle, so the
+                    face check's mesh is ready the moment it opens. See KycPreload. */}
+                <KycPreload />
                 {/* 1. i18n Provider: Language from localStorage (standalone mode) */}
                 <I18nProvider>
                     {/* 2. Global Auth State */}

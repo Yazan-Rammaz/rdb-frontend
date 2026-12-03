@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { takeScanner } from '@/features/kyc/services/scannerPool';
 
 export interface ScannerPoint {
     x: number;
@@ -248,8 +249,14 @@ export function useDocumentScanner(
     const processScaleRef = useRef(1);
     useEffect(() => {
         if (typeof window === 'undefined') return;
-        const worker = new Worker(new URL('../workers/documentScanner.worker.ts', import.meta.url));
+        // The warm worker if one was started ahead (OpenCV already loaded), else
+        // a new one — see scannerPool. It is sent `init` there, not here.
+        const { worker, ready } = takeScanner(opencvUrl);
         workerRef.current = worker;
+        let alive = true;
+        void ready.then((ok) => {
+            if (alive && ok) setIsReady(true);
+        });
 
         const onMessage = (event: MessageEvent<WorkerMessage>) => {
             const data = event.data;
@@ -308,7 +315,8 @@ export function useDocumentScanner(
                         distanceBetweenPoints(points[3], rawCornersRef.current[3]),
                     );
                     const cardWidth = Math.max(distanceBetweenPoints(points[0], points[1]), distanceBetweenPoints(points[3], points[2]));
-                    const limit = Math.max(18, cardWidth * (stableRef.current ? 0.09 : 0.05));
+                    // 2026-12-02: 8% / 14% (was 5% / 9%) — a card held in a hand was never still enough.
+                    const limit = Math.max(18, cardWidth * (stableRef.current ? 0.14 : 0.08));
                     stable = maxMove < limit;
                 }
                 stableRef.current = stable;
@@ -352,9 +360,9 @@ export function useDocumentScanner(
         };
 
         worker.addEventListener('message', onMessage);
-        worker.postMessage({ type: 'init', opencvUrl });
 
         return () => {
+            alive = false;
             worker.removeEventListener('message', onMessage);
             worker.terminate();
             workerRef.current = null;

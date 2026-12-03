@@ -144,7 +144,6 @@ export function verifyBackMatchesFront(
     const frontIso = countryCode(frontData);
     const backIso = countryCode(backExtracted);
     if (frontIso && backIso && frontIso !== backIso) {
-        console.log(`[backSideVerifier] decision: country ${frontIso} front vs ${backIso} back → REJECT`);
         return {
             verified: false,
             reason: 'This is the back of a different ID. Please use the back of the same document.',
@@ -170,19 +169,12 @@ export function verifyBackMatchesFront(
     const backLastName = normalizeName(backExtracted.lastName ?? mrz.lastName ?? '');
     const frontLastName = normalizeName(frontData.lastName ?? '');
 
-    // ── Debug log: all fields side-by-side before decision ────────────────
-    console.log(
-        '[backSideVerifier] ── cross-side comparison ──────────────────────\n' +
-        `  nationalNumber  front=${frontNatNum || '(none)'}  back=${backNatNum || '(none)'}  ${backNatNum.length >= 8 && frontNatNum.length >= 8 ? (backNatNum === frontNatNum ? '✓ exact' : `levenshtein=${levenshtein(backNatNum, frontNatNum)}`) : '— skip (too short)'}\n` +
-        `  documentNumber  front=${frontDocNum || '(none)'}  back=${backDocNum || '(none)'}  ${backDocNum.length >= 6 && frontDocNum.length >= 6 ? (backDocNum === frontDocNum ? '✓ exact' : `levenshtein=${levenshtein(backDocNum, frontDocNum)}`) : '— skip (too short)'}\n` +
-        `  lastName        front=${frontLastName || '(none)'}  back=${backLastName || '(none)'}  ${backLastName.length >= 2 && frontLastName.length >= 2 ? (backLastName === frontLastName ? '✓ exact' : `levenshtein=${levenshtein(backLastName, frontLastName)}`) : '— skip (too short)'}\n` +
-        `  MRZ parsed      natNum=${mrz.nationalNumber ?? '—'}  docNum=${mrz.documentNumber ?? '—'}  lastName=${mrz.lastName ?? '—'}  firstName=${mrz.firstName ?? '—'}`
-    );
+    // ── Debug log: which fields each side had — never the values, which are
+    // national numbers and names, in a console anything on the page can read.
 
     if (backNatNum.length >= 8 && frontNatNum.length >= 8) {
         const match =
             backNatNum === frontNatNum || levenshtein(backNatNum, frontNatNum) <= 1;
-        console.log(`[backSideVerifier] decision: nationalNumber → ${match ? 'ACCEPT' : 'REJECT'}`);
         return match
             ? { verified: true }
             : {
@@ -194,7 +186,6 @@ export function verifyBackMatchesFront(
     if (backDocNum.length >= 6 && frontDocNum.length >= 6) {
         const match =
             backDocNum === frontDocNum || levenshtein(backDocNum, frontDocNum) <= 1;
-        console.log(`[backSideVerifier] decision: documentNumber → ${match ? 'ACCEPT' : 'REJECT'}`);
         return match
             ? { verified: true }
             : {
@@ -206,7 +197,6 @@ export function verifyBackMatchesFront(
     if (backLastName.length >= 2 && frontLastName.length >= 2) {
         const match =
             backLastName === frontLastName || levenshtein(backLastName, frontLastName) <= 1;
-        console.log(`[backSideVerifier] decision: lastName → ${match ? 'ACCEPT' : 'REJECT'}`);
         return match
             ? { verified: true }
             : {
@@ -215,6 +205,5 @@ export function verifyBackMatchesFront(
               };
     }
 
-    console.log('[backSideVerifier] decision: nothing to compare → ACCEPT (unverifiable)');
     return { verified: true };
 }

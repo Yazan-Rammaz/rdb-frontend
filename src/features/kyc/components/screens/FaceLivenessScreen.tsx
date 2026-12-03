@@ -1,6 +1,5 @@
 'use client';
 
-import { traceFaceStartup } from '@/features/kyc/debug/startupTrace';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslations } from '@/features/kyc/i18n';
 
@@ -8,7 +7,6 @@ import { Icon } from '@/features/kyc/ui/Icon';
 import { CornerBrackets } from '@/features/kyc/components/CornerBrackets';
 import { LivenessCamera } from '@/features/kyc/components/LivenessCamera';
 import { LivenessVerdict } from '@/features/kyc/components/LivenessVerdict';
-import { VerdictMark } from '@/features/kyc/components/VerdictMark';
 import { CameraHandoffPanel } from '@/features/kyc/handoff/CameraHandoffPanel';
 import { handedOverPreview, relayPreview } from '@/features/kyc/handoff/cameraShim';
 import type { HandoffPhase } from '@/features/kyc/handoff/useCameraHandoff';
@@ -306,7 +304,16 @@ const PROBE_MODEL_WAIT_MS = 20_000;
  * hand-off (relayPreview), or a phone's own camera handed from the light check
  * (handedOverPreview) — never a frozen still.
  */
-function LiveCover({ mirror, source }: { mirror: boolean; source: () => MediaStream | null }) {
+function LiveCover({
+    mirror,
+    source,
+    blur = 0,
+}: {
+    mirror: boolean;
+    source: () => MediaStream | null;
+    /** px — the phone's picture is shown blurred on the computer (2026-12-01). */
+    blur?: number;
+}) {
     return (
         <video
             ref={(el) => {
@@ -321,7 +328,10 @@ function LiveCover({ mirror, source }: { mirror: boolean; source: () => MediaStr
             playsInline
             aria-hidden
             className="h-full w-full object-cover"
-            style={mirror ? { transform: 'scaleX(-1)' } : undefined}
+            style={{
+                ...(mirror ? { transform: 'scaleX(-1)' } : {}),
+                ...(blur ? { filter: `blur(${blur}px)` } : {}),
+            }}
         />
     );
 }
@@ -445,6 +455,13 @@ export function FaceLivenessScreen({
      * is for.
      */
     const [handoffPhase, setHandoffPhase] = useState<HandoffPhase>('idle');
+    /** Shown for a moment after an attempt was restarted because the face left. */
+    const [faceLostNotice, setFaceLostNotice] = useState(false);
+    useEffect(() => {
+        if (!faceLostNotice) return;
+        const id = window.setTimeout(() => setFaceLostNotice(false), 2800);
+        return () => window.clearTimeout(id);
+    }, [faceLostNotice]);
     // The phone is the camera right now: the hand-over cover can show its live picture.
     const handoffLive = handoffPhase === 'live';
     /**
@@ -561,7 +578,6 @@ export function FaceLivenessScreen({
     const openSession = useCallback(() => {
         const key = `${challengeId}:${attempt}`;
         if (earlySession.current?.key !== key) {
-            traceFaceStartup('session requested (during the light check)');
             const promise = (source ? source.start() : createKycService().startReverify(challengeId)) as Promise<StartResponse | null>;
             promise.catch(() => {});
             earlySession.current = { key, promise };
@@ -675,15 +691,12 @@ export function FaceLivenessScreen({
              * camera opens after PROBE_MODEL_WAIT_MS and the model finishes in
              * the background (the session effect still waits for it in full).
              */
-            traceFaceStartup('splash done — loading face model (probe)');
             if (CAPTURE_LIVE_MESH.enabled) {
-                const ok = await ensureLandmarker(PROBE_MODEL_WAIT_MS);
-                traceFaceStartup(`face model ready=${ok} — opening light-check camera`);
+                await ensureLandmarker(PROBE_MODEL_WAIT_MS);
                 if (cancelled) return;
             }
             // Never throws — a refusal arrives as `probeError` below.
             await startProbe();
-            traceFaceStartup('light-check camera started');
         })();
 
         return () => {
@@ -736,7 +749,6 @@ export function FaceLivenessScreen({
         if (kept) handOverCamera(kept);
         else stopProbe();
         setHandedLive(kept !== null);
-        traceFaceStartup(kept ? 'light check passed — camera handed to AWS' : 'light check passed — light-check camera stopped');
         setLightCleared(true);
     }, [lightReady, lightCleared, stopProbe, releaseProbe, probeVideoRef]);
 
@@ -874,13 +886,11 @@ export function FaceLivenessScreen({
             }
 
             try {
-                traceFaceStartup('starting AWS session');
                 const started = await openSession().catch((error: unknown) => {
                     // A failed request is not kept: the next try asks again.
                     earlySession.current = null;
                     throw error;
                 });
-                traceFaceStartup('AWS session started — mounting AWS camera');
                 if (cancelled) return;
                 if (!started?.sessionId) throw new Error('no session id');
                 setSession(started);
@@ -999,12 +1009,7 @@ export function FaceLivenessScreen({
             };
 
             try {
-                // The third number, beside the two `LivenessCamera` logs: how
-                // long the round trip to /reverify/verify itself takes. The
-                // three together account for the whole checking state.
-                const verifyAt = Date.now();
                 const result = await onSession(sessionId);
-                console.log(`[liveness] verify round trip ${Date.now() - verifyAt}ms`);
                 if (result?.error) {
                     console.error('[liveness] refused:', result.error);
                     await holdChecking();
@@ -1044,6 +1049,11 @@ export function FaceLivenessScreen({
 
             PASSED.set(challengeId, shown);
             setPhase('passed');
+            // Let "passed" reach a hand-off phone before the caller may unmount this
+            // screen (2026-11-25). RDB's face reverify closes its overlay inside
+            // onPassed, in the same tick: the hand-off panel never rendered "passed",
+            // and the phone stayed on "checking". One render and the send is enough.
+            await new Promise((resolve) => setTimeout(resolve, 150));
 
             /*
              * ── ⚠️ THE COMMIT STARTS NOW, NOT AFTER THE HOLD ────────────────
@@ -1102,12 +1112,8 @@ export function FaceLivenessScreen({
             // anyone to photograph themselves twice.
             //
             // Settled above, so this is already done on any normal connection
-            // and the `await` returns immediately. One line per check, because
-            // "it hangs after the green" is otherwise unanswerable from
-            // outside: this says whether the wait was the hold or the upload.
-            const started = Date.now();
+            // and the `await` returns immediately.
             const { value: committed, thrown } = await commit;
-            console.log(`[liveness] commit settled ${Date.now() - started}ms after the hold ended`);
 
             try {
                 if (thrown !== undefined) throw thrown;
@@ -1275,16 +1281,16 @@ export function FaceLivenessScreen({
                             <div
                                 role="status"
                                 aria-live="polite"
-                                className="absolute inset-0 z-20 flex flex-col items-center justify-end bg-black/55 px-24"
-                                style={{ paddingBottom: rem(28) }}
+                                // One small frosted pill at the foot of the frame, the same
+                                // size as every other message (2026-12-01) — it was a card
+                                // with a title, a line and a bar, much bigger than the rest.
+                                className="absolute inset-x-0 bottom-8 z-20 flex justify-center px-12"
                             >
-                                <p className="text-center fz-16 leading-none font-semibold text-white">
-                                    {t('faceLightTitle')}
-                                </p>
-                                <p
-                                    className="max-w-300 text-center fz-13 leading-normal font-medium text-white/80"
-                                    style={{ marginTop: rem(8) }}
+                                <div
+                                    className="rz-frost rad-12 flex flex-col items-center"
+                                    style={{ padding: `${rem(5)} ${rem(10)}`, maxWidth: "85%" }}
                                 >
+                                <p className="text-center fz-12 leading-snug font-medium text-white">
                                     {/* Nothing measured yet — say so, rather
                                         than letting the fallback accuse a room
                                         nobody has looked at of being dark. */}
@@ -1301,8 +1307,8 @@ export function FaceLivenessScreen({
                               thing this state is not.
                             */}
                                 <div
-                                    className="w-160 overflow-hidden rounded-full bg-white/25"
-                                    style={{ marginTop: rem(14), height: rem(3) }}
+                                    className="w-full overflow-hidden rounded-full bg-white/25"
+                                    style={{ marginTop: rem(4), height: rem(2) }}
                                 >
                                     <div
                                         className="h-full rounded-full bg-white transition-[width] duration-150 ease-linear"
@@ -1310,6 +1316,7 @@ export function FaceLivenessScreen({
                                             width: `${(lightVerdict === 'ok' ? lightProgress : 0) * 100}%`,
                                         }}
                                     />
+                                </div>
                                 </div>
                             </div>
                         )}
@@ -1382,7 +1389,7 @@ export function FaceLivenessScreen({
                             {handoffLive ? (
                                 // Over a hand-off the phone never stops filming: the cover is
                                 // the LIVE picture, not a frozen one (2026-11-24).
-                                <LiveCover mirror={probeMirror} source={relayPreview} />
+                                <LiveCover mirror={probeMirror} source={relayPreview} blur={12} />
                             ) : handedLive ? (
                                 // The light check's camera, handed to AWS and still open: shown LIVE
                                 // while the session is fetched (2026-11-24) — the still froze ~1 s.
@@ -1396,9 +1403,9 @@ export function FaceLivenessScreen({
                                     className="h-full w-full object-cover"
                                     style={probeMirror ? { transform: 'scaleX(-1)' } : undefined}
                                 />
-                            ) : (
-                                <VerdictMark phase="preparing" />
-                            )}
+                            ) : // No standby glyph (2026-12-01): the Face ID mark with its rings
+                            // is gone — the mesh is the only animation, once there is a face.
+                            null}
                         </span>
                     )}
 
@@ -1505,6 +1512,15 @@ export function FaceLivenessScreen({
                          * null for a moment — LivenessVerdict renders the glass
                          * over black in that case, which is the point.
                          */
+                        onFaceLost={() => {
+                            // The face left after it had matched: a fresh attempt —
+                            // nothing was captured or sent — and a word on why.
+                            setSnapshot(null);
+                            setStreamLive(false);
+                            setPhase('preparing');
+                            setAttempt((n) => n + 1);
+                            setFaceLostNotice(true);
+                        }}
                         onStreamStopped={(raw) => {
                             /*
                              * The camera is dead as of this instant. Move to
@@ -1655,20 +1671,38 @@ export function FaceLivenessScreen({
                   they must be able to see, and AWS's own hints live in the
                   middle of the frame.
                 */}
-                {showLiveWarning && (
+                {/* After a lost face: why the check started again (2026-12-01). */}
+                {/* Not on the computer over a hand-off: the phone is where they look. */}
+                {faceLostNotice && !handoffLive && (
                     <div
                         role="status"
                         aria-live="polite"
                         className="absolute inset-x-0 z-30 flex justify-center px-12"
-                        style={{ bottom: rem(30) }}
+                        style={{ bottom: rem(8) }}
+                    >
+                        <span
+                            className="rz-frost rz-pill rad-12 text-center fz-12 leading-snug font-medium text-white"
+                            style={{ padding: `${rem(5)} ${rem(10)}` }}
+                        >
+                            {t('faceKeepInFrame')}
+                        </span>
+                    </div>
+                )}
+
+                {showLiveWarning && !handoffLive && (
+                    <div
+                        role="status"
+                        aria-live="polite"
+                        className="absolute inset-x-0 z-30 flex justify-center px-12"
+                        style={{ bottom: rem(8) }}
                     >
                         {/* Shaped like AWS's own hint — same dark pill, same
                             14/medium, same foot of the frame — because it
                             replaces it rather than joining it. A second style
                             here would read as a second kind of message. */}
                         <span
-                            className="rounded-full bg-black/75 text-center fz-14 leading-none font-medium whitespace-nowrap text-white"
-                            style={{ padding: `${rem(10)} ${rem(16)}` }}
+                            className="rz-frost rz-pill rad-12 text-center fz-12 leading-snug font-medium text-white"
+                            style={{ padding: `${rem(5)} ${rem(10)}` }}
                         >
                             {lightMessage(liveQuality)}
                         </span>
@@ -1691,6 +1725,10 @@ export function FaceLivenessScreen({
             <CameraHandoffPanel
                 frameRef={frameRef}
                 facing="user"
+                // Passed: the step is over. When the phone then closes its page the
+                // hand-off ends, and a new QR must NOT open in the frame while the
+                // screen moves on — it flashed up before the next step (2026-12-01).
+                armed={phase !== 'passed'}
                 // Live video is wanted only while the camera is actually
                 // running. From `checking` onward AWS already has what it will
                 // judge, so the phone freezes on the captured frame rather than
