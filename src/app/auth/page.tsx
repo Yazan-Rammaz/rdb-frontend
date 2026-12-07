@@ -15,6 +15,7 @@ import ApprovalWaitingScreen from '@/components/auth/screens/ApprovalWaiting';
 import { saveAuthFlowState, loadAuthFlowState, clearAuthFlowState } from '@/lib/authFlowState';
 import { useRouter } from 'next/navigation';
 import { extractMerchantCode, stashMerchantCode } from '@/lib/merchantPayment';
+import { MERCHANT_LINK_PARAM, stashMerchantLinkCode } from '@/lib/merchantLink';
 import { useAuth, type LoginApiResponse } from '@/context/AuthContext';
 import { usePasskey } from '@/context/PasskeyContext';
 import { api, isNetworkError } from '@/api';
@@ -224,6 +225,10 @@ function AuthPageInner() {
     useEffect(() => {
         const code = extractMerchantCode(window.location.search);
         if (code) stashMerchantCode(code);
+        // Same rescue for a merchant account link (/merchant-links/{code}), which
+        // the middleware turned into ?mrclink= on the way here.
+        const linkCode = new URLSearchParams(window.location.search).get(MERCHANT_LINK_PARAM);
+        if (linkCode) stashMerchantLinkCode(linkCode);
     }, []);
 
     // Restore phone as display hint when enter-passcode is reached with no userData.

@@ -35,6 +35,9 @@ import ClientQRScreen from './ClientQRScreen';
 import ClientNameScreen from './ClientNameScreen';
 import ClientPhoneScreen from './ClientPhoneScreen';
 import LoginHistoryScreen from './LoginHistoryScreen';
+import LinkedAccountsScreen from './LinkedAccountsScreen';
+import PhoneChangeFlow from './PhoneChangeFlow';
+import orderIcon from '@/assets/icons/home/orderinvoice.svg';
 import { QRCodeDisplay } from '../QR/send/shared/QRCodeDisplay';
 import { buildClientIdQr } from '@/lib/clientIdQr';
 
@@ -74,6 +77,10 @@ const ProfileContent = () => {
     const [showClientName, setShowClientName] = useState(false);
     const [showClientPhone, setShowClientPhone] = useState(false);
     const [showLoginHistory, setShowLoginHistory] = useState(false);
+    const [showLinkedAccounts, setShowLinkedAccounts] = useState(false);
+    const [showPhoneChange, setShowPhoneChange] = useState(false);
+    // "Phone number updated": shown on the phone screen the flow returns to.
+    const phoneFeedback = useInlineFeedback();
 
     useEffect(() => {
         api.kyc.status().then((res) => setKycStatus(res.ok ? res.data : null));
@@ -294,6 +301,8 @@ const ProfileContent = () => {
                             isVerified={
                                 status === KycVerificationStatus.VERIFIED || status === 'approved'
                             }
+                            // Expired is only ever reached from an approval.
+                            nameLocked={status === KycVerificationStatus.EXPIRED}
                         />
                     </motion.div>
                 )}
@@ -309,6 +318,61 @@ const ProfileContent = () => {
                         transition={{ duration: 0.35, ease: [0.4, 0, 0.2, 1] }}
                     >
                         <LoginHistoryScreen onBack={() => setShowLoginHistory(false)} />
+                    </motion.div>
+                )}
+            </AnimatePresence>
+
+            <AnimatePresence>
+                {showClientPhone && (
+                    <motion.div
+                        className="fixed inset-0 z-[220] bg-white"
+                        initial={{ x: '100%' }}
+                        animate={{ x: 0 }}
+                        exit={{ x: '100%' }}
+                        transition={{ duration: 0.35, ease: [0.4, 0, 0.2, 1] }}
+                    >
+                        <ClientPhoneScreen
+                            onBack={() => setShowClientPhone(false)}
+                            phoneNumber={user.phoneNumber}
+                            onChangeNumber={() => setShowPhoneChange(true)}
+                            feedback={phoneFeedback.feedback}
+                        />
+                    </motion.div>
+                )}
+            </AnimatePresence>
+
+            <AnimatePresence>
+                {showPhoneChange && (
+                    <motion.div
+                        className="fixed inset-0 z-[230] bg-white"
+                        initial={{ x: '100%' }}
+                        animate={{ x: 0 }}
+                        exit={{ x: '100%' }}
+                        transition={{ duration: 0.35, ease: [0.4, 0, 0.2, 1] }}
+                    >
+                        <PhoneChangeFlow
+                            onClose={() => setShowPhoneChange(false)}
+                            onChanged={() => {
+                                setShowPhoneChange(false);
+                                // The new number lives on /users/me — reload it.
+                                refreshUser().catch(() => {});
+                                phoneFeedback.success(t.phoneChange.done);
+                            }}
+                        />
+                    </motion.div>
+                )}
+            </AnimatePresence>
+
+            <AnimatePresence>
+                {showLinkedAccounts && (
+                    <motion.div
+                        className="fixed inset-0 z-[200] bg-white"
+                        initial={{ x: '100%' }}
+                        animate={{ x: 0 }}
+                        exit={{ x: '100%' }}
+                        transition={{ duration: 0.35, ease: [0.4, 0, 0.2, 1] }}
+                    >
+                        <LinkedAccountsScreen onBack={() => setShowLinkedAccounts(false)} />
                     </motion.div>
                 )}
             </AnimatePresence>
@@ -637,6 +701,26 @@ const ProfileContent = () => {
                             <span className="text-[#888] text-xd-11 font-normal">
                                 {t.profile.activeSession}
                             </span>
+                        </button>
+
+                        {/* Linked merchant accounts (C-20 item 7) */}
+                        <button
+                            type="button"
+                            onClick={() => setShowLinkedAccounts(true)}
+                            className="flex items-center justify-between h-xd-58 w-xd-406 rounded-xd-15 px-xd-12 py-xd-20 bg-[#FCFCFC]"
+                        >
+                            <div className="flex items-center gap-xd-16">
+                                <Image
+                                    src={orderIcon}
+                                    alt=""
+                                    width={18}
+                                    height={18}
+                                    className="object-contain"
+                                />
+                                <span className="text-[#1D1D1D] text-xd-13 font-medium">
+                                    {t.merchantLink.linkedAccounts.title}
+                                </span>
+                            </div>
                         </button>
 
                         {/* Logout */}

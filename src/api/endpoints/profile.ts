@@ -1,7 +1,15 @@
 import { request } from '../client';
 import { normalizeUser } from '../helpers/profile';
 import type { ApiResult, RequestOptions } from '../types/common';
-import type { ProfileResponse, UpdateProfileBody, UploadPhotoResponse } from '../types/profile';
+import type {
+    PhoneChangeRequestBody,
+    PhoneChangeRequestResponse,
+    PhoneChangeVerifyBody,
+    PhoneChangeVerifyResponse,
+    ProfileResponse,
+    UpdateProfileBody,
+    UploadPhotoResponse,
+} from '../types/profile';
 
 /**
  * The signed-in user's profile.
@@ -41,6 +49,36 @@ export const profile = {
         });
         return res.ok ? { ok: true, data: normalizeUser(res.data) } : res;
     },
+
+    /**
+     * Phone change, step 1: send a code to the new number. `PATCH /users/me`
+     * no longer changes the phone (docs/rdb-app-web-changes.md, C-5).
+     * `lang` goes out as Accept-Language so the error messages match the app.
+     */
+    requestPhoneChange: (
+        body: PhoneChangeRequestBody,
+        lang: string,
+        o?: RequestOptions,
+    ): Promise<ApiResult<PhoneChangeRequestResponse>> =>
+        request({
+            path: '/users/me/phone-change/request',
+            method: 'POST',
+            body,
+            options: { ...o, headers: { 'Accept-Language': lang, ...o?.headers } },
+        }),
+
+    /** Phone change, step 2: the code from the new number. Reload `me` after. */
+    verifyPhoneChange: (
+        body: PhoneChangeVerifyBody,
+        lang: string,
+        o?: RequestOptions,
+    ): Promise<ApiResult<PhoneChangeVerifyResponse>> =>
+        request({
+            path: '/users/me/phone-change/verify',
+            method: 'POST',
+            body,
+            options: { ...o, headers: { 'Accept-Language': lang, ...o?.headers } },
+        }),
 
     /**
      * Photo upload, straight to NestJS `/media/upload/direct` by its real name.

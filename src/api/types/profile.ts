@@ -35,3 +35,26 @@ export type ProfileResponse = User;
 export interface UploadPhotoResponse {
     url: string;
 }
+
+// ─── Phone change (docs/rdb-app-web-changes.md, C-5) ────────────────────────
+
+/** `POST /users/me/phone-change/request` — a code goes to the NEW number. */
+export interface PhoneChangeRequestBody {
+    /** E.164, e.g. `+963991234567`. */
+    newPhone: string;
+    channel?: 'sms' | 'whatsapp';
+}
+
+export interface PhoneChangeRequestResponse {
+    message?: string;
+    data: { provider: string; expiresAt: string };
+}
+
+export interface PhoneChangeVerifyBody {
+    code: string;
+}
+
+export interface PhoneChangeVerifyResponse {
+    message?: string;
+    data: { phoneNumber: string; isPhoneVerified: boolean; phoneChangedAt: string };
+}

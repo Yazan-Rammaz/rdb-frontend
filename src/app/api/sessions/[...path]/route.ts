@@ -56,6 +56,10 @@ async function proxy(req: NextRequest): Promise<NextResponse> {
         'Content-Type': 'application/json',
         ...(sessionToken ? { 'X-Session-Token': sessionToken } : {}),
     };
+    // Step-up errors (wrong passcode, locked) are translated by NestJS; without
+    // this they always came back in the default language.
+    const acceptLanguage = req.headers.get('accept-language');
+    if (acceptLanguage) headers['Accept-Language'] = acceptLanguage;
     // WebAuthn: forward all cookies so NestJS can persist the challenge.
     if (isPasskeyEndpoint) {
         const cookie = req.headers.get('cookie');

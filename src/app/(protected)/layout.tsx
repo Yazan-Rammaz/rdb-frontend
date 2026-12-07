@@ -8,6 +8,8 @@ import Footer from '../../components/layout/Footer';
 import Header from '../../components/layout/Header';
 import GlobalQrScanner from '../../components/QR/scanner/GlobalQrScanner';
 import MerchantPayDeepLink from '../../components/QR/merchant/MerchantPayDeepLink';
+import MerchantLinkDeepLink from '../../components/merchantLink/MerchantLinkDeepLink';
+import NotificationPopups from '../../components/notifications/NotificationPopups';
 import PasskeyGate from '../../components/layout/PasskeyGate';
 import { SessionTakeoverProvider } from '../../context/SessionTakeoverContext';
 import { WSProvider } from '../../context/WSContext';
@@ -63,6 +65,7 @@ export default function ProtectedLayout({ children }: { children: React.ReactNod
               cleared and /home is showing. Both halves are enforced inside.
             */}
             <MerchantPayDeepLink />
+            <MerchantLinkDeepLink />
             <ResetPasscodeProvider>
             <SessionTakeoverProvider>
             <PasskeyGate>
@@ -78,6 +81,7 @@ export default function ProtectedLayout({ children }: { children: React.ReactNod
                     <Footer />
                     <GlobalQrScanner />
                 </div>
+                <NotificationPopups />
                 <FaceReverifyOverlay />
                 </FaceReverifyProvider>
                 </WSProvider>

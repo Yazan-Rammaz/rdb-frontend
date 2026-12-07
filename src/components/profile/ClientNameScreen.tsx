@@ -24,6 +24,13 @@ interface ClientNameScreenProps {
     onSaved?: (name: string) => void;
     fullName: string;
     isVerified: boolean;
+    /**
+     * The name is the ID name KYC approval wrote, and the backend refuses to
+     * change it (`409 name_locked_after_kyc`) — also once that approval has
+     * expired, when `isVerified` is false again but re-verifying is still the
+     * only way forward (docs/rdb-app-web-changes.md, C-6).
+     */
+    nameLocked?: boolean;
 }
 
 interface KycDoc {
@@ -38,7 +45,9 @@ export default function ClientNameScreen({
     onSaved,
     fullName,
     isVerified,
+    nameLocked = false,
 }: ClientNameScreenProps) {
+    const locked = isVerified || nameLocked;
     // Errors take the name card's label in place (same line, red), so nothing moves.
     const { feedback, error: showError, clear: clearFeedback } = useInlineFeedback();
     const { t, tr, rtl } = useTranslation();
@@ -160,7 +169,7 @@ export default function ClientNameScreen({
                         >
                             {feedback?.tone === 'error' ? feedback.text : t.profile.clientName.label}
                         </span>
-                        {isVerified ? (
+                        {locked ? (
                             <span className="text-xd-14 text-[#1D1D1D] font-medium leading-none py-xd-4">
                                 {fullName}
                             </span>
@@ -187,7 +196,7 @@ export default function ClientNameScreen({
                 </div>
 
                 {/* Warning / info box */}
-                {isVerified ? (
+                {locked ? (
                     <div className="w-xd-406 bg-[#FFFBEB] rounded-xd-15 px-xd-12 py-xd-10 flex items-start gap-xd-8">
                         <div className="relative size-xd-14 shrink-0 mt-xd-2">
                             <Image src={warnSvg} alt="" fill className="object-contain" />
@@ -321,7 +330,7 @@ export default function ClientNameScreen({
 
             {/* Bottom */}
             <div className="px-xd-12 pb-xd-24 flex items-center justify-center">
-                {isVerified ? (
+                {locked ? (
                     <button type="button" className="text-xd-13 text-[#3066CC]">
                         {t.profile.clientName.needHelp}
                     </button>

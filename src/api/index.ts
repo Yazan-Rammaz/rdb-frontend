@@ -3,6 +3,7 @@ import { banking } from './endpoints/banking';
 import { kyc } from './endpoints/kyc';
 import { loginHistory } from './endpoints/loginHistory';
 import { merchant } from './endpoints/merchant';
+import { merchantConsents } from './endpoints/merchantConsents';
 import { paymentRequests } from './endpoints/paymentRequests';
 import { profile } from './endpoints/profile';
 import { resetPasscode } from './endpoints/resetPasscode';
@@ -29,6 +30,7 @@ export const api = {
     kyc,
     loginHistory,
     merchant,
+    merchantConsents,
     paymentRequests,
     profile,
     resetPasscode,
@@ -51,6 +53,7 @@ export type * from './types/auth';
 export type * from './types/banking';
 export type * from './types/kyc';
 export type * from './types/loginHistory';
+export type * from './types/merchantConsents';
 export type * from './types/paymentRequests';
 export type * from './types/profile';
 export type * from './types/resetPasscode';

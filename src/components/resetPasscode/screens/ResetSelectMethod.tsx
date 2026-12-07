@@ -20,6 +20,8 @@ interface ResetSelectMethodProps {
     /** Offline: neither channel can be requested; the choice stays shown. */
     disabled?: boolean;
     onClose?: () => void;
+    /** Heading; the phone-change flow reuses this screen with its own. */
+    title?: string;
     /** Send-code failure line, shown under the method buttons. */
     feedback?: Feedback | null;
 }
@@ -36,6 +38,7 @@ export default function ResetSelectMethod({
     loading = false,
     disabled = false,
     onClose,
+    title,
     feedback = null,
 }: ResetSelectMethodProps) {
     const { t } = useTranslation();
@@ -68,7 +71,7 @@ export default function ResetSelectMethod({
                 <div className="h-1/2 flex flex-col justify-end px-xd-20">
                     <div className="h-xd-115">
                         <h2 className="text-trim-descend text-xd-30 px-xd-20 font-bold text-[#1D1D1D]">
-                            {t.resetPasscode.title}
+                            {title ?? t.resetPasscode.title}
                         </h2>
                         <div className="flex px-xd-20 flex-col pt-xd-12">
                             <p className="text-trim-descend text-xd-16 text-[#1D1D1D] font-medium">

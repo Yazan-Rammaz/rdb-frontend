@@ -6,13 +6,24 @@ import Image from 'next/image';
 import warnSvg from '@/assets/icons/profile/warn.svg';
 import phoneSvg from '@/assets/icons/profile/phone.svg';
 import { useTranslation } from '@/context/I18nContext';
+import InlineFeedback from '../ui/InlineFeedback';
+import type { Feedback } from '@/hooks/useInlineFeedback';
 
 interface ClientPhoneScreenProps {
     onBack: () => void;
     phoneNumber?: string;
+    /** Opens the phone-change flow (code sent to the new number, C-5). */
+    onChangeNumber?: () => void;
+    /** "Phone number updated" after the flow closes. */
+    feedback?: Feedback | null;
 }
 
-export default function ClientPhoneScreen({ onBack, phoneNumber }: ClientPhoneScreenProps) {
+export default function ClientPhoneScreen({
+    onBack,
+    phoneNumber,
+    onChangeNumber,
+    feedback = null,
+}: ClientPhoneScreenProps) {
     const { t, rtl } = useTranslation();
     return (
         <div className="w-full h-full bg-white flex flex-col">
@@ -50,7 +61,18 @@ export default function ClientPhoneScreen({ onBack, phoneNumber }: ClientPhoneSc
                             +{phoneNumber}
                         </span>
                     </div>
+                    {onChangeNumber && (
+                        <button
+                            type="button"
+                            onClick={onChangeNumber}
+                            className="shrink-0 text-xd-12 font-medium text-[#3066CC] px-xd-10 py-xd-6 rounded-xd-15 bg-[#F0F6FD]"
+                        >
+                            {t.phoneChange.button}
+                        </button>
+                    )}
                 </div>
+
+                <InlineFeedback feedback={feedback} />
 
                 {/* Add second phone number */}
                 <button

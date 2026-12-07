@@ -1038,6 +1038,51 @@ const tr: TranslationSchema = {
         notPayable: 'Bu sipariş artık ödenemez.',
     },
 
+    // Merchant account link (docs/rdb-app-web-changes.md, C-20 + C-22 + C-29)
+    merchantLink: {
+        title: 'BAĞLA | SATICI HESABI',
+        intro: 'Cüzdanını RDB hesabınıza bağlamak istiyor',
+        merchant: 'Satıcı',
+        customerRef: 'Müşteri Numarası',
+        account: 'Hesap',
+        sendOnly: 'Onayladıktan sonra {{merchant}} hesabınıza yalnızca para gönderebilir. Hesabınızdan asla para çekemez.',
+        approve: 'Onayla',
+        approving: 'Onaylanıyor...',
+        decline: 'Reddet',
+        declining: 'Reddediliyor...',
+        passcodeTitle: 'Şifrenizle onaylayın',
+        passcodeLabel: 'Şifrenizi girin',
+        stepFailed: 'Şifre onaylanamadı. Tekrar deneyin.',
+        notFound: 'İstek bulunamadı',
+        notFoundDesc: 'Bağlantıyı kontrol edin veya satıcıdan yenisini isteyin.',
+        expired: 'Bu isteğin süresi doldu. {{merchant}} tarafından yeni bir bağlantı isteyin.',
+        alreadyAnswered: 'Bu istek zaten yanıtlandı.',
+        approvedTitle: 'HESAP BAĞLANDI',
+        approvedDesc: '{{merchant}} artık RDB hesabınıza para gönderebilir.',
+        declinedTitle: 'İSTEK REDDEDİLDİ',
+        declinedDesc: 'Hiçbir şey bağlanmadı. {{merchant}} bilgilendirildi.',
+        verifyIdentity: 'Kimliğinizi doğrulayın',
+        backHome: 'Ana sayfaya dön',
+        linkedAccounts: {
+            title: 'Bağlı Hesaplar',
+            subtitle: 'Hesabınıza para gönderebilen satıcılar',
+            empty: 'Henüz bağlı hesap yok',
+            loadError: 'Bağlı hesaplarınız yüklenemedi.',
+            linkedOn: 'Bağlanma tarihi',
+            remove: 'Kaldır',
+            removeTitle: 'Bu bağlantı kaldırılsın mı?',
+            removeMessage: '{{merchant}} artık hesabınıza para gönderemeyecek.',
+            removed: 'Bağlantı kaldırıldı',
+        },
+    },
+
+    // Phone change with a code to the new number (docs/rdb-app-web-changes.md, C-5)
+    phoneChange: {
+        title: 'Numarayı Değiştir',
+        button: 'Numarayı değiştir',
+        done: 'Telefon numaranız güncellendi.',
+    },
+
     passkeyGate: {
         tooManyAttempts: 'Çok fazla deneme',
         tryAgainIn: 'Tekrar deneyin:',

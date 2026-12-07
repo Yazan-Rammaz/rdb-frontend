@@ -1034,6 +1034,51 @@ const ar: TranslationSchema = {
         notPayable: 'لم يعد بالإمكان دفع هذا الطلب.',
     },
 
+    // Merchant account link (docs/rdb-app-web-changes.md, C-20 + C-22 + C-29)
+    merchantLink: {
+        title: 'ربط | حساب تاجر',
+        intro: 'يطلب ربط محفظته بحسابك في RDB',
+        merchant: 'التاجر',
+        customerRef: 'رقم العميل',
+        account: 'الحساب',
+        sendOnly: 'بعد موافقتك، يستطيع {{merchant}} إرسال الأموال إلى حسابك فقط، ولا يمكنه سحب أي أموال منه.',
+        approve: 'موافقة',
+        approving: 'جارٍ الموافقة...',
+        decline: 'رفض',
+        declining: 'جارٍ الرفض...',
+        passcodeTitle: 'أكّد برمز المرور',
+        passcodeLabel: 'أدخل رمز المرور',
+        stepFailed: 'تعذّر تأكيد رمز المرور. حاول مرة أخرى.',
+        notFound: 'الطلب غير موجود',
+        notFoundDesc: 'تحقّق من الرابط، أو اطلب رابطاً جديداً من التاجر.',
+        expired: 'انتهت صلاحية هذا الطلب. اطلب رابطاً جديداً من {{merchant}}.',
+        alreadyAnswered: 'تم الرد على هذا الطلب مسبقاً.',
+        approvedTitle: 'تم ربط الحساب',
+        approvedDesc: 'يستطيع {{merchant}} الآن إرسال الأموال إلى حسابك في RDB.',
+        declinedTitle: 'تم رفض الطلب',
+        declinedDesc: 'لم يتم ربط أي شيء، وتم إبلاغ {{merchant}}.',
+        verifyIdentity: 'وثّق هويتك',
+        backHome: 'العودة إلى الرئيسية',
+        linkedAccounts: {
+            title: 'الحسابات المرتبطة',
+            subtitle: 'التجار الذين يمكنهم إرسال الأموال إلى حسابك',
+            empty: 'لا توجد حسابات مرتبطة بعد',
+            loadError: 'تعذّر تحميل حساباتك المرتبطة.',
+            linkedOn: 'تاريخ الربط',
+            remove: 'إزالة',
+            removeTitle: 'إزالة هذا الربط؟',
+            removeMessage: 'لن يتمكن {{merchant}} بعد الآن من إرسال الأموال إلى حسابك.',
+            removed: 'تمت إزالة الربط',
+        },
+    },
+
+    // Phone change with a code to the new number (docs/rdb-app-web-changes.md, C-5)
+    phoneChange: {
+        title: 'تغيير الرقم',
+        button: 'تغيير الرقم',
+        done: 'تم تحديث رقم هاتفك.',
+    },
+
     passkeyGate: {
         tooManyAttempts: 'محاولات كثيرة جداً',
         tryAgainIn: 'حاول مرة أخرى بعد',

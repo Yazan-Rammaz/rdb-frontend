@@ -1040,6 +1040,51 @@ const en = {
         notPayable: 'This order can no longer be paid.',
     },
 
+    // Merchant account link (docs/rdb-app-web-changes.md, C-20 + C-22 + C-29)
+    merchantLink: {
+        title: 'LINK | MERCHANT ACCOUNT',
+        intro: 'Asks to link its wallet to your RDB account',
+        merchant: 'Merchant',
+        customerRef: 'Client Number',
+        account: 'Account',
+        sendOnly: 'After you approve, {{merchant}} can only send money to your account. It can never take money from it.',
+        approve: 'Approve',
+        approving: 'Approving...',
+        decline: 'Decline',
+        declining: 'Declining...',
+        passcodeTitle: 'Confirm with your passcode',
+        passcodeLabel: 'Enter your passcode',
+        stepFailed: 'Could not confirm the passcode. Try again.',
+        notFound: 'Request not found',
+        notFoundDesc: 'Check the link, or ask the merchant for a new one.',
+        expired: 'This request has expired. Ask {{merchant}} for a new link.',
+        alreadyAnswered: 'This request was already answered.',
+        approvedTitle: 'ACCOUNT LINKED',
+        approvedDesc: '{{merchant}} can now send money to your RDB account.',
+        declinedTitle: 'REQUEST DECLINED',
+        declinedDesc: 'Nothing was linked. {{merchant}} has been told.',
+        verifyIdentity: 'Verify your identity',
+        backHome: 'Back to home',
+        linkedAccounts: {
+            title: 'Linked Accounts',
+            subtitle: 'Merchants that can send money to your account',
+            empty: 'No linked accounts yet',
+            loadError: 'Could not load your linked accounts.',
+            linkedOn: 'Linked on',
+            remove: 'Remove',
+            removeTitle: 'Remove this link?',
+            removeMessage: '{{merchant}} will no longer be able to send money to your account.',
+            removed: 'Link removed',
+        },
+    },
+
+    // Phone change with a code to the new number (docs/rdb-app-web-changes.md, C-5)
+    phoneChange: {
+        title: 'Change Number',
+        button: 'Change number',
+        done: 'Your phone number was updated.',
+    },
+
     passkeyGate: {
         tooManyAttempts: 'Too many attempts',
         tryAgainIn: 'Try again in',

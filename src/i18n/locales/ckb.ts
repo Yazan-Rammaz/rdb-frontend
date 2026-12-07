@@ -1051,6 +1051,51 @@ const ckb: TranslationSchema = {
         notPayable: 'ئیتر ناتوانرێت پارەی ئەم داواکارییە بدرێت.',
     },
 
+    // Merchant account link (docs/rdb-app-web-changes.md, C-20 + C-22 + C-29)
+    merchantLink: {
+        title: 'بەستنەوە | هەژماری بازرگان',
+        intro: 'داوای بەستنەوەی جزدانەکەی بە هەژماری RDB ـەکەتەوە دەکات',
+        merchant: 'بازرگان',
+        customerRef: 'ژمارەی کڕیار',
+        account: 'هەژمار',
+        sendOnly: 'دوای ڕەزامەندیت، {{merchant}} تەنها دەتوانێت پارە بنێرێت بۆ هەژمارەکەت. هەرگیز ناتوانێت پارەی لێ وەربگرێت.',
+        approve: 'ڕەزامەندی',
+        approving: 'ڕەزامەندی دەدرێت...',
+        decline: 'ڕەتکردنەوە',
+        declining: 'ڕەت دەکرێتەوە...',
+        passcodeTitle: 'بە وشەی نهێنی پشتڕاستی بکەرەوە',
+        passcodeLabel: 'وشەی نهێنی بنووسە',
+        stepFailed: 'نەتوانرا وشەی نهێنی پشتڕاست بکرێتەوە. دووبارە هەوڵ بدەرەوە.',
+        notFound: 'داواکارییەکە نەدۆزرایەوە',
+        notFoundDesc: 'بەستەرەکە بپشکنە، یان داوای بەستەرێکی نوێ لە بازرگان بکە.',
+        expired: 'ماوەی ئەم داواکارییە تەواو بووە. داوای بەستەرێکی نوێ لە {{merchant}} بکە.',
+        alreadyAnswered: 'پێشتر وەڵامی ئەم داواکارییە دراوەتەوە.',
+        approvedTitle: 'هەژمار بەسترایەوە',
+        approvedDesc: '{{merchant}} ئێستا دەتوانێت پارە بنێرێت بۆ هەژماری RDB ـەکەت.',
+        declinedTitle: 'داواکاری ڕەتکرایەوە',
+        declinedDesc: 'هیچ شتێک نەبەسترایەوە. {{merchant}} ئاگادار کرایەوە.',
+        verifyIdentity: 'ناسنامەکەت پشتڕاست بکەرەوە',
+        backHome: 'گەڕانەوە بۆ سەرەکی',
+        linkedAccounts: {
+            title: 'هەژمارە بەستراوەکان',
+            subtitle: 'ئەو بازرگانانەی دەتوانن پارە بنێرن بۆ هەژمارەکەت',
+            empty: 'هێشتا هیچ هەژمارێکی بەستراو نییە',
+            loadError: 'نەتوانرا هەژمارە بەستراوەکانت بار بکرێن.',
+            linkedOn: 'بەروارى بەستنەوە',
+            remove: 'لابردن',
+            removeTitle: 'ئەم بەستنەوەیە لاببرێت؟',
+            removeMessage: '{{merchant}} چیتر ناتوانێت پارە بنێرێت بۆ هەژمارەکەت.',
+            removed: 'بەستنەوەکە لابرا',
+        },
+    },
+
+    // Phone change with a code to the new number (docs/rdb-app-web-changes.md, C-5)
+    phoneChange: {
+        title: 'گۆڕینی ژمارە',
+        button: 'گۆڕینی ژمارە',
+        done: 'ژمارەی مۆبایلەکەت نوێکرایەوە.',
+    },
+
     passkeyGate: {
         tooManyAttempts: 'هەوڵی زۆر',
         tryAgainIn: 'دووبارە هەوڵ بدەرەوە دوای',
