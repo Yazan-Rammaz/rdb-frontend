@@ -1,7 +1,7 @@
 # Reset Passcode — Web Integration Guide
 
 **Audience:** Web / frontend team integrating with the NestJS backend.
-**Backend spec:** `RESET_PASSCODE_NESTJS.md` · required scenarios: `RESET_PASSCODE_REQUIRED_PLAN.md` · face branch: `FACE_REVERIFY_BACKEND.md`.
+**Backend spec:** `reset-passcode/backend.md` · required scenarios: `RESET_PASSCODE_REQUIRED_PLAN.md` · face branch: `face-reverify/backend.md`.
 
 A signed-in user who forgot their app-lock passcode recovers it here. Every call
 is authenticated — you never send a `userId`. The flow branches on **KYC status**
@@ -19,7 +19,7 @@ and on **which screen the user came from**.
 | 1 | Not verified | **Idle-lock** (logged in) | send OTP → verify OTP → answer questions → set new passcode |
 | 2 | Not verified | **Mid-login** (passcode step) | **answer questions directly** → set new passcode *(no OTP — the login OTP just passed)* |
 | 3 | Verified | **Idle-lock** | face re-verify → set new passcode |
-| 4 | Verified | **Mid-login** | **face re-verify** (since 2026-07-16) → set new passcode — see `RESET_PASSCODE_STEP_FACE_WEB_INTEGRATION.md`; quiz endpoints return `409` for verified sessions |
+| 4 | Verified | **Mid-login** | **face re-verify** (since 2026-07-16) → set new passcode — see `reset-passcode/step-face-web.md`; quiz endpoints return `409` for verified sessions |
 
 If the mid-login **step token expires** during the flow, every `step/*` call
 returns `401` — restart the login (new OTP) to get a fresh step token, then call
@@ -44,7 +44,7 @@ Key behavioural differences of the **step set**:
 - `step/init` returns `{ isVerified:false }` for non-verified users; since
   2026-07-16 it returns the **face branch** (`isVerified:true` + `stepUp`) for
   KYC-verified users with a selfie — full contract in
-  `RESET_PASSCODE_STEP_FACE_WEB_INTEGRATION.md` (face proof travels in the
+  `reset-passcode/step-face-web.md` (face proof travels in the
   `X-Face-Step-Token` header on `step/complete`; Worker commits to
   `/kyc/reverify/step/commit`).
 - **No OTP step needed**: the session starts with the phone already considered

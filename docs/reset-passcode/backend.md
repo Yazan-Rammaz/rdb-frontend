@@ -1,9 +1,9 @@
 # Forget / Reset Passcode — NestJS Backend Spec
 
 **Audience:** NestJS backend owner (the service behind `RDB_BASE_URL`; not in this repo).
-**Companion docs:** `RESET_PASSCODE_BACKEND.md` (the concise frontend↔backend contract),
-`FACE_REVERIFY_BACKEND.md` (face step-up precedent — reused by the *verified* branch),
-`AUTH_LOGOUT_REFRESH_WEB.md` (session/cookie model).
+**Companion docs:** `reset-passcode/contract.md` (the concise frontend↔backend contract),
+`face-reverify/backend.md` (face step-up precedent — reused by the *verified* branch),
+`auth/refresh-logout.md` (session/cookie model).
 
 ## What this is
 
@@ -66,7 +66,7 @@ state and store the lockout/attempt counters keyed by `userId`.
 ### 1.2 Verified branch reuses `FaceStepUpChallenge`
 
 No new model for the verified branch. Issue a `FaceStepUpChallenge` (see
-`FACE_REVERIFY_BACKEND.md` §1) with `action: 'forgot_passcode'` and reuse the
+`face-reverify/backend.md` §1) with `action: 'forgot_passcode'` and reuse the
 entire `/kyc/reverify/*` pipeline. The minted **step token** is the identity
 proof consumed by `complete`.
 
@@ -244,7 +244,7 @@ the step-token service (validate/consume), and the face step-up module.
   flipping the toggle; until then no reset can complete (the decision is
   server-side, so nothing is bypassed).
 - The verified branch additionally needs the face `/kyc/reverify/*` pipeline
-  already described in `FACE_REVERIFY_BACKEND.md`, with `action='forgot_passcode'`.
+  already described in `face-reverify/backend.md`, with `action='forgot_passcode'`.
 
 ---
 

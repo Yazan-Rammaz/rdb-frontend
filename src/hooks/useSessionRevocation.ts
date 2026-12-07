@@ -8,10 +8,10 @@ import { appConfig } from '@/config/app';
 
 const LOG = '[sessions]';
 const MAX_RETRIES = 10;
-const HEARTBEAT_MS = 30_000; // keep lastActiveAt fresh (WEBSOCKET_NAMESPACES_AND_EVENTS.md §3)
+const HEARTBEAT_MS = 30_000; // keep lastActiveAt fresh (docs/auth/websocket-events.md §3)
 
 // Revocation events from the authenticated /sessions namespace
-// (SESSION_REDESIGN_WEB_GUIDE.md §4). Any of these means this web session is gone.
+// (docs/auth/session-redesign.md §4). Any of these means this web session is gone.
 export type SessionRevocationReason =
     | 'session:revoked_by_switch' // app "switched back" and took over
     | 'session:revoked_by_new_login' // a newer login on the same platform replaced this one

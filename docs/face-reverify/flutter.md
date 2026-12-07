@@ -2,7 +2,7 @@
 
 **Audience:** Flutter app developers. **No UI is shared** — build native screens; the Cloudflare
 Worker endpoints below are the shared contract (the web app uses the exact same ones).
-**Companion doc:** `FACE_REVERIFY_BACKEND.md` (the NestJS side).
+**Companion doc:** `face-reverify/backend.md` (the NestJS side).
 
 ## Base URL & auth
 

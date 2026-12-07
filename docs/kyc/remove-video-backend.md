@@ -1,7 +1,7 @@
 # KYC — Backend Changes After Removing the Video Interview
 
 **Audience:** NestJS backend owner (the service behind `RDB_BASE_URL`; not in this repo).
-**Companion doc:** `nestjs_kyc.md` (prompt numbers below refer to it).
+**Companion doc:** `kyc/backend.md` (prompt numbers below refer to it).
 
 ## What changed on the client
 

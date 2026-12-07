@@ -96,7 +96,7 @@ const nextConfig: NextConfig = {
         // working. It still blocks: framing (clickjacking), plugin/object
         // injection, <base> hijacking, cross-origin form posts, and HTTP
         // downgrade. Tighten script-src to nonces + pin the exact SDK hosts once
-        // the KYC provider list is fixed. See docs/security-posture.md.
+        // the KYC provider list is fixed. See docs/architecture/security-posture.md.
         const csp = [
             "default-src 'self'",
             "base-uri 'self'",

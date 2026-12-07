@@ -1,7 +1,7 @@
 # Face Re-Verification (Step-Up) — NestJS Backend Spec
 
 **Audience:** NestJS backend owner (the service behind `RDB_BASE_URL`; not in this repo).
-**Companion docs:** `FACE_REVERIFY_FLUTTER.md` (the shared client API), `KYC_REMOVE_VIDEO_BACKEND.md` (format & signing precedent).
+**Companion docs:** `face-reverify/flutter.md` (the shared client API), `kyc/remove-video-backend.md` (format & signing precedent).
 
 ## What this is
 

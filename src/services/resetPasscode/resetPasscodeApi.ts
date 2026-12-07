@@ -3,7 +3,7 @@
 /**
  * Reset-passcode API client — live NestJS backend.
  *
- * Integrated per `docs/RESET_PASSCODE_WEB_INTEGRATION.md`. A signed-in user who
+ * Integrated per `docs/reset-passcode/web.md`. A signed-in user who
  * forgot their app-lock passcode recovers it here. Every call is authenticated
  * via the session cookie (`rdb_at`), injected as `Authorization: Bearer` by the
  * Next.js `/api/...` proxy — so **no body carries a userId**.
@@ -116,7 +116,7 @@ export interface ResetPasscodeApi {
      *  - face branch, idle entry: nothing here — the proof rides the `rdb_step`
      *    cookie (proxy forwards it as `X-Step-Token`);
      *  - face branch, mid-login entry: `faceStepToken`, sent as the
-     *    `X-Face-Step-Token` header (RESET_PASSCODE_STEP_FACE_WEB_INTEGRATION.md §3).
+     *    `X-Face-Step-Token` header (docs/reset-passcode/step-face-web.md §3).
      *    It must NOT go in the body (`stepUpToken` is ignored → 403) nor as
      *    `resetToken` (action-scope mismatch → 403).
      */

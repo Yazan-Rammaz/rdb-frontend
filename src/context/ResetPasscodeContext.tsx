@@ -3,7 +3,7 @@
 import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
 
 /**
- * Where the user entered the reset flow from (RESET_PASSCODE_WEB_INTEGRATION.md §0.1):
+ * Where the user entered the reset flow from (docs/reset-passcode/web.md §0.1):
  *  - 'idle' — the app-lock screen of a logged-in session (Bearer = rdb_at).
  *  - 'step' — the mid-login passcode step (Bearer = the 10-min login stepToken).
  *    No OTP, face never offered; on completion the user finishes the login by

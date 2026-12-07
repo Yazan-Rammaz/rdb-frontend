@@ -13,7 +13,7 @@ function clearCookie(name: string, secure: boolean) {
  * the bound session, so the access token stops working immediately — not just at
  * its ~15-min expiry), then clears the httpOnly auth cookies.
  *
- * Per AUTH_LOGOUT_REFRESH_WEB.md §2, `/auth/logout` needs BOTH the access token
+ * Per docs/auth/refresh-logout.md §2, `/auth/logout` needs BOTH the access token
  * (Bearer) and the refresh token (body). The upstream call is best-effort: if it
  * fails (token already expired/revoked) the session lapses on its own, so we clear
  * cookies and report success regardless.

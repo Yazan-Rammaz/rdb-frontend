@@ -2,7 +2,7 @@
 
 > **Backend team:** the full implementation spec (data model, per-endpoint
 > logic, lockout/quiz rules, module layout, test checklist) is in
-> **`RESET_PASSCODE_NESTJS.md`**. This file is the quick wire-level contract.
+> **`reset-passcode/backend.md`**. This file is the quick wire-level contract.
 
 The web "Forget / Reset Passcode" flow is implemented on the frontend with a
 mock service (`apps/frontend/src/services/resetPasscode/resetPasscodeApi.ts`).

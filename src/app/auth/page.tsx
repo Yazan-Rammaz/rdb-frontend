@@ -91,7 +91,7 @@ const transition = { duration: 0.35, ease: [0.4, 0, 0.2, 1] as [number, number, 
 /**
  * The auth page hosts its own ResetPasscodeProvider + overlay so "Forgot
  * Passcode" works from the MID-LOGIN passcode step (scenarios #2/#4 in
- * RESET_PASSCODE_WEB_INTEGRATION.md): quiz directly (no OTP), authenticated by
+ * docs/reset-passcode/web.md): quiz directly (no OTP), authenticated by
  * the login stepToken. The idle-lock entry lives in the protected layout.
  */
 export default function AuthPage() {

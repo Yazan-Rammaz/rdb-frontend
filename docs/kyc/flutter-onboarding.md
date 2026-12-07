@@ -2,7 +2,7 @@
 
 **Audience:** Flutter app developers integrating onboarding KYC against the RDB Cloudflare
 Worker (the same `/api/kyc/*` surface the web app uses).
-**Companion docs:** `KYC_REMOVE_VIDEO_FRONTEND.md`, `KYC_REMOVE_VIDEO_BACKEND.md`, `nestjs_kyc.md`.
+**Companion docs:** `kyc/remove-video-frontend.md`, `kyc/remove-video-backend.md`, `kyc/backend.md`.
 **Branch:** `kyc-no-video-call`.
 
 The live **video interview was removed**. KYC now completes at the **face-match → submit**
@@ -199,7 +199,7 @@ Decision handling (the backend is the source of truth):
 
 After success, optionally `GET /api/kyc/status` to read the final state. NestJS maps
 `approved → "verified"`; once that lands, show the Verified badge. While `decide()` resolves to
-`pending` (e.g. backend not yet deployed — see `KYC_REMOVE_VIDEO_BACKEND.md`) the user reaches
+`pending` (e.g. backend not yet deployed — see `kyc/remove-video-backend.md`) the user reaches
 success but stays unverified. App access is **not** gated on KYC, so this lag is cosmetic.
 
 ---

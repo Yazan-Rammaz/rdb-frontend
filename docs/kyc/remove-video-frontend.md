@@ -4,7 +4,7 @@
 **Goal:** Drop the live video interview. KYC now completes at the **face-match** step.
 The verification decision (`approved` / `pending` / `rejected`) is made **only** in the
 NestJS backend — the frontend just submits scores and renders the returned status.
-**Backend counterpart:** see `KYC_REMOVE_VIDEO_BACKEND.md`.
+**Backend counterpart:** see `kyc/remove-video-backend.md`.
 
 New flow:
 
@@ -139,6 +139,6 @@ the signed payload to NestJS.
 
 ## Not yet done
 - Commit / push the branch.
-- Deploy the NestJS `decide()` change (`KYC_REMOVE_VIDEO_BACKEND.md`). Until then submissions
+- Deploy the NestJS `decide()` change (`kyc/remove-video-backend.md`). Until then submissions
   resolve to `pending`, so the success screen shows but the Verified badge lags. App access is
   not gated on KYC, so the flow still completes.

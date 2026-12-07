@@ -13,7 +13,7 @@ function cookieOpts(maxAge: number, secure: boolean) {
  * `POST /auth/refresh` with it as the body credential (no Authorization header),
  * and rotates the `rdb_at`/`rdb_rt` cookies from the response.
  *
- * Rotation + reuse-detection contract (AUTH_LOGOUT_REFRESH_WEB.md §1):
+ * Rotation + reuse-detection contract (docs/auth/refresh-logout.md §1):
  *  - Every refresh returns a NEW access AND refresh token; the sent one is now dead.
  *  - Sending an already-rotated refresh token makes the server revoke the whole
  *    session. The client serializes refreshes (single-flight + Web Locks) so two

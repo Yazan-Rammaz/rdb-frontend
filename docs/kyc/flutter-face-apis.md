@@ -3,7 +3,7 @@
 **Audience:** Flutter app developers.
 **Base URL:** `https://api.ramaaz-digital-bank.online`
 **Status:** reflects what is **deployed to production now** (compare-face error codes + single-frame
-re-verification). Companion: `KYC_FLUTTER_INTEGRATION.md` (full onboarding flow).
+re-verification). Companion: `kyc/flutter-onboarding.md` (full onboarding flow).
 
 > **Golden rule:** these endpoints return **HTTP 200 with a `status`/`code` body even on logical
 > failure.** Branch on the JSON `code`, **not** the HTTP status. A non-200 (4xx/5xx) means a
