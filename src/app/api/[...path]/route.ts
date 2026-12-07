@@ -58,6 +58,8 @@ async function proxy(req: NextRequest): Promise<NextResponse> {
     // anything not copied here is silently dropped — which is exactly how a
     // browser-side call ends up with default-language content.
     const xLang = req.headers.get('x-lang');
+    // QR login rotation: the subscribe secret moved from the URL to this header.
+    const qrSubscribeSecret = req.headers.get('x-qr-subscribe-secret');
 
     // Next.js injects the [...path] catch-all segment into searchParams under the key
     // `path`. Strip it so it isn't forwarded to NestJS (whose strict validation rejects
@@ -76,18 +78,19 @@ async function proxy(req: NextRequest): Promise<NextResponse> {
     if (contentType) headers['Content-Type'] = contentType;
     if (acceptLanguage) headers['Accept-Language'] = acceptLanguage;
     if (xLang) headers['x-lang'] = xLang;
+    if (qrSubscribeSecret) headers['x-qr-subscribe-secret'] = qrSubscribeSecret;
 
     // Inject auth for NestJS-direct calls. KYC carries its own cookie chain to the
     // Worker, which still injects auth there.
     if (!isKyc) {
-        // Mid-login reset-passcode set (RESET_PASSCODE_WEB_INTEGRATION.md §0.1):
+        // Mid-login reset-passcode set (docs/reset-passcode/web.md §0.1):
         // there is no access token yet — the bearer is the 10-min login stepToken
         // (from the X-Step-Token header the client sends, or the rdb_step cookie).
         const isStepReset = pathname.startsWith('/api/auth/reset-passcode/step');
         const stepToken = req.headers.get('x-step-token') ?? req.cookies.get(COOKIES.step)?.value;
         // Mid-login face branch: the single-use face proof rides its own header
         // (X-Step-Token is taken by the login stepToken → Authorization rewrite).
-        // Pass it through untouched (RESET_PASSCODE_STEP_FACE_WEB_INTEGRATION.md §3).
+        // Pass it through untouched (docs/reset-passcode/step-face-web.md §3).
         const faceStepToken = req.headers.get('x-face-step-token');
         if (isStepReset) {
             if (stepToken) headers['Authorization'] = `Bearer ${stepToken}`;

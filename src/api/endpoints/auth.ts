@@ -64,10 +64,17 @@ export const auth = {
      * that is expected state, not a failure, so `refreshQrToken` in
      * `api/helpers/qrLogin.ts` maps it rather than leaving every call site to
      * remember which status codes mean "expired".
+     *
+     * The secret rides `x-qr-subscribe-secret`, never the query string: in the
+     * URL it was written to access logs (docs/from-backend/2026-12-03-rdb-app-web-changes.md, C-3).
      */
     refreshQrToken: (
-        q: RefreshQrTokenQuery,
+        { linkId, subscribeSecret }: RefreshQrTokenQuery,
         o?: RequestOptions,
     ): Promise<ApiResult<QrTokenResponse>> =>
-        request({ path: '/auth/qr/refresh', query: { ...q }, options: o }),
+        request({
+            path: '/auth/qr/refresh',
+            query: { linkId },
+            options: { ...o, headers: { ...o?.headers, 'x-qr-subscribe-secret': subscribeSecret } },
+        }),
 };
