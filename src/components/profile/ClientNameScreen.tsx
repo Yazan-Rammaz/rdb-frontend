@@ -47,7 +47,10 @@ export default function ClientNameScreen({
     isVerified,
     nameLocked = false,
 }: ClientNameScreenProps) {
-    const locked = isVerified || nameLocked;
+    // The server can know the name is locked before this screen does (an
+    // approval that landed while it was open): its 409 locks it here too.
+    const [serverLocked, setServerLocked] = useState(false);
+    const locked = isVerified || nameLocked || serverLocked;
     // Errors take the name card's label in place (same line, red), so nothing moves.
     const { feedback, error: showError, clear: clearFeedback } = useInlineFeedback();
     const { t, tr, rtl } = useTranslation();
@@ -117,6 +120,11 @@ export default function ClientNameScreen({
                 // Nothing was saved: stay on the field so the user can retry
                 // once the connection is back. The offline pill says why.
                 return;
+            } else if (res.error.code === 'NAME_LOCKED_AFTER_KYC') {
+                // C-6 / C-31: the name is the ID name now — show it read-only
+                // with the server's reason, instead of a field that can't save.
+                setServerLocked(true);
+                showError(res.error.message);
             } else {
                 // The server's own message beats a generic string — a 429 or a
                 // validation failure now says what actually went wrong. Stay on

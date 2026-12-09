@@ -612,7 +612,14 @@ function AuthPageInner() {
             // Keep the typed code; the user resubmits once the pill turns green.
             if (isNetworkError(verifyOtpRes.error)) return;
             const message = verifyOtpRes.error.message;
-            if (message.includes('Invalid') || message.includes('expired')) {
+            // Branch on `code` (C-31): the message is translated now, so an
+            // Arabic one never matches the English words. The text check stays
+            // only until C-31 is deployed.
+            if (
+                verifyOtpRes.error.code === 'INVALID_OTP_CODE' ||
+                message.includes('Invalid') ||
+                message.includes('expired')
+            ) {
                 setIsValidPin('notvalid');
                 showError(t.auth.otp.invalidExpired);
                 setTimeout(() => {

@@ -157,7 +157,9 @@ export async function unlockWithPin(pin: string): Promise<UnlockResult> {
         return { success: false, error: 'SESSION_EXPIRED' };
     }
 
-    if (res.error.message.toLowerCase().includes('lock')) {
+    // `code` first (C-31); the text check stays until C-31 is deployed, and
+    // only works while the message is English.
+    if (res.error.code === 'PASSCODE_LOCKED' || res.error.message.toLowerCase().includes('lock')) {
         return { success: false, error: 'LOCKED_OUT', lockoutRemainingMs: 30_000 };
     }
     return { success: false, error: 'WRONG_PIN' };
