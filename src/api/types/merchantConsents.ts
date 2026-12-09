@@ -35,12 +35,12 @@ export interface PasscodeStepUpBody {
     ref: string;
 }
 
-/** Wrapped, unlike the consent routes: identity routes answer `{ message, data }`. */
+/**
+ * No wrapper, like the consent routes (docs/rdb-app-web-changes.md, 2026-12-07).
+ * The 2026-12-03 version said `{ message, data }`; the server answers flat.
+ */
 export interface PasscodeStepUpResponse {
-    message?: string;
-    data: {
-        /** Single use, 10 minutes. Sent back as `X-Step-Token` on approve. */
-        stepToken: string;
-        expiresAt: string;
-    };
+    /** Single use, 10 minutes. Sent back as `X-Step-Token` on approve. */
+    stepToken: string;
+    expiresAt: string;
 }

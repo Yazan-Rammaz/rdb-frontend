@@ -148,7 +148,7 @@ export default function MerchantLinkConsent({ code }: MerchantLinkConsentProps) 
             }
         }
 
-        const stepToken = step.data?.data?.stepToken;
+        const stepToken = step.data?.stepToken;
         if (!stepToken) return t.merchantLink.stepFailed;
 
         setPasscodeOpen(false);
